@@ -109,8 +109,8 @@ compute_center_bias <- function(gray, center_ratio = 0.5) {
   nr <- nrow(mat); nc <- ncol(mat)
   margin_r <- round(nr * (1 - center_ratio) / 2)
   margin_c <- round(nc * (1 - center_ratio) / 2)
-  r1 <- max(1, margin_r); r2 <- min(nr, nr - margin_r)
-  c1 <- max(1, margin_c); c2 <- min(nc, nc - margin_c)
+  r1 <- margin_r + 1; r2 <- max(r1, nr - margin_r)
+  c1 <- margin_c + 1; c2 <- max(c1, nc - margin_c)
 
   center <- mat[r1:r2, c1:c2, drop = FALSE]
   n_center <- length(center)

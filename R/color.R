@@ -66,10 +66,16 @@ compute_warmth <- function(rgb) {
   )
 }
 
-# Single-cluster k-means on RGB pixels reduces to the channel means, so the
-# dominant color is computed in closed form instead of running k-means.
+# Group pixels into 8 x 8 x 8 RGB cells, take the fullest cell, and average the
+# pixels inside it.
 compute_dominant_color <- function(rgb) {
-  dominant_rgb <- c(mean(rgb[, , 1]), mean(rgb[, , 2]), mean(rgb[, , 3]))
+  r <- rgb[, , 1]
+  g <- rgb[, , 2]
+  b <- rgb[, , 3]
+  cell <- r %/% 32L + 8L * (g %/% 32L) + 64L * (b %/% 32L) + 1L
+  counts <- tabulate(cell, nbins = 512L)
+  top <- cell == which.max(counts)
+  dominant_rgb <- c(mean(r[top]), mean(g[top]), mean(b[top]))
   list(
     dominant_color_r = as.integer(round(dominant_rgb[1])),
     dominant_color_g = as.integer(round(dominant_rgb[2])),
@@ -77,7 +83,7 @@ compute_dominant_color <- function(rgb) {
     dominant_color_hex = grDevices::rgb(
       dominant_rgb[1] / 255, dominant_rgb[2] / 255, dominant_rgb[3] / 255
     ),
-    dominant_color_proportion = 1
+    dominant_color_proportion = max(counts) / length(cell)
   )
 }
 
@@ -133,14 +139,15 @@ compute_color_mode <- function(rgb, n_bins = 32) {
 compute_hue_histogram <- function(rgb, n_bins = 12) {
   hue_names <- c("red", "orange", "yellow", "chartreuse", "green", "spring",
                  "cyan", "azure", "blue", "violet", "magenta", "rose")
-  r_vals <- rgb[, , 1] / 255.0
-  g_vals <- rgb[, , 2] / 255.0
-  b_vals <- rgb[, , 3] / 255.0
+  # Hue and saturation are scale-invariant, so use the 0-255 integers: values
+  # exactly on a cutoff or bin edge then don't drift by rounding error.
+  r_vals <- rgb[, , 1]
+  g_vals <- rgb[, , 2]
+  b_vals <- rgb[, , 3]
   max_rgb <- pmax(r_vals, g_vals, b_vals)
-  min_rgb <- pmin(r_vals, g_vals, b_vals)
-  delta <- max_rgb - min_rgb
+  delta <- max_rgb - pmin(r_vals, g_vals, b_vals)
   sat <- ifelse(max_rgb == 0, 0, delta / max_rgb)
-  valid_mask <- sat > 0.1 & max_rgb > 0.1
+  valid_mask <- sat > 0.1 & max_rgb > 0.1 * 255
 
   if (sum(valid_mask) < 10) {
     return(list(
@@ -158,12 +165,14 @@ compute_hue_histogram <- function(rgb, n_bins = 12) {
   max_v <- max_rgb[valid_mask]
   delta_v <- delta[valid_mask]
   hue <- numeric(length(r_v))
-  is_r_max <- abs(max_v - r_v) < 1e-6
-  is_g_max <- abs(max_v - g_v) < 1e-6
-  hue[is_r_max] <- ((g_v[is_r_max] - b_v[is_r_max]) / delta_v[is_r_max]) %% 6
-  hue[is_g_max & !is_r_max] <- (b_v[is_g_max & !is_r_max] - r_v[is_g_max & !is_r_max]) / delta_v[is_g_max & !is_r_max] + 2
-  hue[!is_r_max & !is_g_max] <- (r_v[!is_r_max & !is_g_max] - g_v[!is_r_max & !is_g_max]) / delta_v[!is_r_max & !is_g_max] + 4
-  hue_degrees <- (hue * 60) %% 360
+  is_r_max <- max_v == r_v
+  is_g_max <- max_v == g_v
+  is_g_max <- is_g_max & !is_r_max
+  is_b_max <- !is_r_max & !is_g_max
+  hue[is_r_max] <- 60 * (g_v[is_r_max] - b_v[is_r_max]) / delta_v[is_r_max]
+  hue[is_g_max] <- 60 * (b_v[is_g_max] - r_v[is_g_max]) / delta_v[is_g_max] + 120
+  hue[is_b_max] <- 60 * (r_v[is_b_max] - g_v[is_b_max]) / delta_v[is_b_max] + 240
+  hue_degrees <- hue %% 360
   bin_width <- 360 / n_bins
   hue_bins <- floor(hue_degrees / bin_width) + 1
   hue_bins[hue_bins > n_bins] <- n_bins
@@ -333,20 +342,22 @@ frame_extract_warmth <- function(tl_frames, downsample = 200) {
 
 #' Extract dominant color
 #'
-#' Find the average (single-cluster dominant) color in an image. A one-cluster
-#' k-means solution equals the per-channel mean, which is used here directly.
+#' Find the color that covers the most of an image. Pixels are grouped into
+#' 512 broad color cells (8 levels per RGB channel); the result is the average
+#' of the pixels in the fullest cell. For the average of the whole image use
+#' [frame_extract_color_mean()].
 #'
 #' @param tl_frames A tl_frames tibble.
-#' @param downsample Maximum side length for analysis. Default 100.
+#' @param downsample Maximum side length for analysis. Default 200.
 #'
 #' @return The input tibble with added columns:
 #'   - `dominant_color_hex`: Hex code of the dominant color.
 #'   - `dominant_color_r/g/b`: RGB components (0-255).
-#'   - `dominant_color_proportion`: What fraction of pixels are this color.
+#'   - `dominant_color_proportion`: Fraction of pixels in the dominant cell.
 #'
 #' @family color
 #' @export
-frame_extract_dominant_color <- function(tl_frames, downsample = 100) {
+frame_extract_dominant_color <- function(tl_frames, downsample = 200) {
   validate_tl_frames(tl_frames)
   results <- map_images(tl_frames, function(img) {
     compute_dominant_color(rgb_array(img))

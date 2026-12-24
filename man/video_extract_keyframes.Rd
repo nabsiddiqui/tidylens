@@ -6,7 +6,7 @@
 \usage{
 video_extract_keyframes(
   video_path,
-  output_dir = tempdir(),
+  output_dir = tempfile("tidylens_"),
   format = "jpg",
   prefix = "keyframe"
 )
@@ -14,7 +14,8 @@ video_extract_keyframes(
 \arguments{
 \item{video_path}{Path to video file (single file or vector of paths).}
 
-\item{output_dir}{Directory to save extracted keyframes. Default \code{tempdir()}.}
+\item{output_dir}{Directory to save extracted keyframes. Default is a new
+temporary directory for each call.}
 
 \item{format}{Output image format. Default \code{"jpg"}.}
 
@@ -41,7 +42,7 @@ straight from the file. Fast, no shot detection, but the positions are
 decided by the codec (typically every 1-2 seconds), not by content.
 }
 
-Uses \code{\link[av:av_encode_video]{av::av_encode_video()}} with the ffmpeg \code{select=eq(pict_type,I)} filter
+Uses \code{\link[av:encoding]{av::av_encode_video()}} with the ffmpeg \code{select=eq(pict_type,I)} filter
 to pull only I-frames from the video stream. No shot detection is
 performed. If the \code{av} path cannot write an image sequence, falls back to
 \code{system2("ffmpeg", ...)}.

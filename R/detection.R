@@ -8,7 +8,8 @@ NULL
 
 #' Detect faces in images
 #'
-#' Detect faces using the image.libfacedetection package.
+#' Detect faces using the image.libfacedetection package, a small pretrained
+#' CNN that runs locally.
 #'
 #' @param tl_frames A tl_frames tibble.
 #' @param min_size Minimum face size in pixels. Default 20.

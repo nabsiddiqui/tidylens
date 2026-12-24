@@ -1,13 +1,14 @@
 Package: tidylens
 Title: Classical Film-Frame Analysis in R
-Version: 3.4.0
+Version: 3.4.1
 Author: Nabeel Siddiqui [aut, cre]
 Maintainer: Nabeel Siddiqui <nabeel@example.com>
 Description: A tidy, pipeable toolkit for classical film-frame analysis in R.
     Provides functions for extracting frames and shots from video files,
     computing inspectable visual features and vector representations, and
-    classifying shot scale. All analysis runs locally without CNNs, cloud
-    APIs, opaque model services, or Python workflows.
+    classifying shot scale. All analysis runs locally without cloud APIs or
+    Python workflows. Face detection, which also informs shot scale, uses a
+    small pretrained neural network; all other features are formula-based.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)

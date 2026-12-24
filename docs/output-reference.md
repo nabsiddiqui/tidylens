@@ -36,7 +36,7 @@ Tidylens functions return tibbles. The main object is a `tl_frames` tibble: one 
 
 ## Color And Composition Columns
 
-Examples include `brightness`, `brightness_std`, `colourfulness`, `warmth`, `tint`, `dominant_color_hex`, `hue_entropy`, `simplicity`, `symmetry_horizontal`, `symmetry_vertical`, `balance`, `rule_of_thirds`, `visual_complexity`, and `center_bias`.
+Examples include `brightness`, `brightness_std`, `colourfulness`, `warmth`, `tint`, `dominant_color_hex`, `hue_entropy`, `simplicity`, `symmetry_h`, `symmetry_v`, `balance`, `rule_of_thirds`, `visual_complexity`, and `center_bias`.
 
 ## Texture Columns
 

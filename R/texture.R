@@ -55,8 +55,8 @@ compute_glcm <- function(gray, levels = 32, dx = 1, dy = 0) {
   energy <- sqrt(sum(p^2))
   nz <- p[p > 0]
   entropy <- -sum(nz * log2(nz))
-  mu_i <- as.numeric(p %*% tab$k)
-  mu_j <- as.numeric(tab$k %*% p)
+  mu_i <- sum(p * tab$ik)
+  mu_j <- sum(p * tab$jk)
   sd_i <- sqrt(sum(p * (tab$ik - mu_i)^2))
   sd_j <- sqrt(sum(p * (tab$jk - mu_j)^2))
   corr <- if (sd_i > 0 && sd_j > 0) {
@@ -159,8 +159,8 @@ compute_lbp <- function(gray, radius = 1, n_points = 8, bins = NULL) {
 #'   - `glcm_homogeneity`: Inverse of contrast weighted by closeness to the
 #'     diagonal. 1 for a constant image; lower = more variation.
 #'
-#'   - `glcm_energy` (a.k.a. angular second moment): Uniformity of the
-#'     co-occurrence distribution. 1 for a constant image; lower = more spread.
+#'   - `glcm_energy` (square root of the angular second moment): Uniformity of
+#'     the co-occurrence distribution. 1 for a constant image; lower = more spread.
 #'
 #'   - `glcm_entropy`: Shannon entropy of the normalised GLCM. 0 for a constant
 #'     image; higher = more disordered texture.
@@ -257,7 +257,8 @@ frame_extract_contrast <- function(tl_frames, downsample = 200) {
 #' Extract Local Binary Pattern (LBP) histogram
 #'
 #' Compute a uniform-LBP histogram (Ojala, Pietikainen & Maenpaa, 2002) as a
-#' rotation-invariant micro-texture descriptor. This is a no-CNN *vector
+#' micro-texture descriptor. Each uniform pattern keeps its own bin, so the
+#' histogram is *not* rotation-invariant. This is a no-CNN *vector
 #' representation*: one fixed-length histogram per frame, comparable across
 #' frames and usable for similarity / clustering / nearest-neighbour search
 #' alongside the existing `frame_extract_color_histogram()`.

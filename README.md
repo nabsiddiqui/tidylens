@@ -30,7 +30,7 @@ install.packages("image.libfacedetection", repos = "https://bnosac.r-universe.de
 
 Tidylens is a local-first toolkit for film analysis in R. It turns a video file into a `tl_frames` tibble, then lets you add classical, inspectable visual features and detect shots and shot scales.
 
-The default path uses no CNNs, no cloud APIs, and no opaque model services.
+Everything runs on your own computer, with no cloud APIs or outside model services. Color, composition, texture, and shot-boundary features are plain formulas. The one exception is face detection: `frame_detect_faces()` and the face-coverage input to `frame_classify_scale()` use [libfacedetection](https://github.com/ShiqiYu/libfacedetection), a small pretrained neural network (CNN).
 
 ```r
 library(tidylens)

@@ -7,7 +7,7 @@
 video_extract_frames_by_seconds(
   video_path,
   every = 1,
-  output_dir = tempdir(),
+  output_dir = tempfile("tidylens_"),
   fps = NULL,
   format = "jpg",
   prefix = "frame"
@@ -20,7 +20,9 @@ video_extract_frames_by_seconds(
 per second). Internally converted to \code{fps = 1 / every}. Mutually exclusive
 with \code{fps}.}
 
-\item{output_dir}{Directory to save extracted frames. Default is \code{tempdir()}.}
+\item{output_dir}{Directory to save extracted frames. Default is a new
+temporary directory for each call, so extracting a second video does not
+overwrite the frames of the first.}
 
 \item{fps}{Frames per second to extract. Mutually exclusive with \code{every}.
 Provided for advanced use; prefer \code{every} for readability.}

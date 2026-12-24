@@ -8,6 +8,11 @@
 # Input:  sampled CineScale frames + frame_level_results.csv
 # Output: inst/models/shot_scale_classical.rds  (a ranger Random Forest)
 #
+# The 3.4.1 model uses up to 252 frames per film (84 per class where available)
+# from the 74 films whose image count is within 0.5% of their annotation count.
+# In the other 41 labelled films the counts disagree, so frame N and label N
+# drift apart and the labels cannot be trusted.
+#
 # Usage:
 #   Rscript tools/train_shot_scale_classical.R
 #
@@ -113,9 +118,8 @@ extract_features_batch <- function(paths) {
   cat(sprintf("Using %d worker cores for feature extraction...\n", workers))
   feat_list <- parallel::mclapply(seq_len(n), function(i) {
     tryCatch({
-      img <- magick::image_read(paths[i])
-      info <- magick::image_info(img)
-      extract_shot_scale_features(img, info)
+      # Same 400px read as frame_classify_scale(), so training matches use.
+      extract_shot_scale_features(read_frame_image(paths[i], 400))
     }, error = function(e) NULL)
   }, mc.cores = workers, mc.preschedule = TRUE)
   for (i in seq_len(n)) {
@@ -124,30 +128,8 @@ extract_features_batch <- function(paths) {
   feat_list
 }
 
-extract_bbox_features_batch <- function(paths) {
-  n <- length(paths)
-  workers <- max(1L, parallel::detectCores() - 1L)
-  cat(sprintf("Using %d worker cores for saliency bbox extraction...\n", workers))
-  parallel::mclapply(seq_len(n), function(i) {
-    tryCatch({
-      img <- magick::image_read(paths[i])
-      geo <- geometric_features(img)
-      geo[c("salience_bbox_width", "salience_bbox_height",
-            "salience_bbox_area", "salience_bbox_aspect")]
-    }, error = function(e) NULL)
-  }, mc.cores = workers, mc.preschedule = TRUE)
-}
-
-augment_bbox_features <- function(all_features, paths) {
-  bbox <- extract_bbox_features_batch(paths)
-  Map(function(f, b) {
-    if (is.null(f) || is.null(b)) return(f)
-    f[setdiff(names(b), names(f))] <- b[setdiff(names(b), names(f))]
-    f
-  }, all_features, bbox)
-}
-
-# Cache features to avoid recomputing across runs
+# Cache features to avoid recomputing across runs. Only names are checked, so
+# delete the cache by hand after changing how any feature is calculated.
 expected_feature_names <- names(extract_shot_scale_features(
   magick::image_read(annotations$resolved_path[1])
 ))
@@ -156,16 +138,10 @@ if (file.exists(FEATURE_CACHE)) {
   all_features <- readRDS(FEATURE_CACHE)
   valid_idx <- which(!vapply(all_features, is.null, logical(1)))[1]
   cached_names <- make.unique(sub("\\..*$", "", names(all_features[[valid_idx]])), sep = "_")
-  if (!identical(cached_names, expected_feature_names)) {
-    missing_names <- setdiff(expected_feature_names, cached_names)
-    if (all(missing_names %in% c("salience_bbox_width", "salience_bbox_height",
-                                "salience_bbox_area", "salience_bbox_aspect"))) {
-      cat("Cached feature schema is missing saliency bbox fields; augmenting...\n")
-      all_features <- augment_bbox_features(all_features, annotations$resolved_path)
-    } else {
-      cat("Cached feature schema is stale; recomputing...\n")
-      all_features <- extract_features_batch(annotations$resolved_path)
-    }
+  if (!identical(cached_names, expected_feature_names) ||
+      length(all_features) != nrow(annotations)) {
+    cat("Cached features are stale; recomputing...\n")
+    all_features <- extract_features_batch(annotations$resolved_path)
     saveRDS(all_features, FEATURE_CACHE)
     cat("Cached features to", FEATURE_CACHE, "\n")
   }
@@ -245,7 +221,7 @@ print(round(vi, 4))
 # ---------------------------------------------------------------------------
 
 pred_probs <- predict(rf_model, test_df)$predictions
-pred_class <- colnames(pred_probs)[max.col(pred_probs)]
+pred_class <- colnames(pred_probs)[max.col(pred_probs, ties.method = "first")]
 test_df$pred  <- factor(pred_class, levels = c("Close", "Medium", "Long"))
 test_df$truth <- factor(test_df$class_3, levels = c("Close", "Medium", "Long"))
 

@@ -2,8 +2,9 @@
 #'
 #' Engineered features for classical shot-scale classification, following
 #' Canini, Benini & Leonardi (2011) and Hou & Zhang (2007). All functions
-#' operate on a single magick image and return a numeric vector. No CNN,
-#' no torch, no deep learning. Pure signal processing and statistics.
+#' operate on a single magick image and return a numeric vector. All are signal
+#' processing and statistics except face coverage, which comes from
+#' libfacedetection, a small pretrained CNN that runs locally.
 #'
 #' @name shot_scale_features
 #' @keywords internal
@@ -21,61 +22,52 @@ box_mean_padded <- function(padded, nr, nc, sz) {
   hs / (sz * sz)
 }
 
+# n x n matrix of Gaussian smoothing weights; each row sums to 1, so edges are
+# renormalised rather than darkened.
+gaussian_weights <- function(n, sigma = 2.5) {
+  w <- exp(-outer(seq_len(n), seq_len(n), `-`)^2 / (2 * sigma^2))
+  w / rowSums(w)
+}
+
 #' Spectral residual saliency map
 #'
 #' Computes a saliency map via the spectral residual method of Hou & Zhang
-#' (CVPR 2007): FFT -> log spectrum -> subtract locally-averaged log
-#' spectrum -> IFFT -> squared magnitude. The resulting saliency map
-#' highlights figure-ground structure without any learned parameters.
+#' (CVPR 2007): 2-D FFT -> log amplitude -> subtract its 3x3 local average ->
+#' inverse FFT of `exp(residual + i * phase)` -> squared magnitude -> Gaussian
+#' smoothing (sigma = 2.5 px, as in the authors' code). The resulting saliency
+#' map highlights figure-ground structure without any learned parameters.
+#'
+#' The method is scale-dependent: the authors use images 64 pixels wide, so
+#' callers should resize to that width first.
 #'
 #' @param gray_mat A numeric matrix of grayscale values in 0..1, H x W.
-#' @return A list with: `map` (H x W saliency matrix), `coverage` (fraction
-#'   of pixels above a threshold), `centroid_x` and `centroid_y` (normalised
-#'   to 0..1), `peak` (max saliency value).
+#' @return A list with: `map` (H x W saliency matrix scaled to 0..1),
+#'   `coverage` (fraction of pixels above mean + 1 sd), `centroid_x` and
+#'   `centroid_y` (normalised to 0..1), `peak` (saliency of the strongest pixel
+#'   as a multiple of the mean), and the bounding box of the salient pixels.
 #'
 #' @keywords internal
 #' @noRd
 spectral_residual_saliency <- function(gray_mat) {
-  # Downsample to ~128x128 max for speed. Saliency summary features
-  # (coverage, centroid) are scale-invariant, so 128px is fine.
   nr <- nrow(gray_mat); nc <- ncol(gray_mat)
-  if (nr < 8 || nc < 8) {
+  # Too small, or a flat frame with no structure to be salient.
+  if (nr < 8 || nc < 8 || diff(range(gray_mat)) == 0) {
     return(list(map = matrix(0, nr, nc), coverage = 0,
                 centroid_x = 0.5, centroid_y = 0.5, peak = 0,
                 bbox_width = 0, bbox_height = 0, bbox_area = 0,
                 bbox_aspect = 0))
   }
-  max_side <- 128L
-  if (max(nr, nc) > max_side) {
-    ratio <- max_side / max(nr, nc)
-    new_nr <- max(8L, round(nr * ratio))
-    new_nc <- max(8L, round(nc * ratio))
-    idx_r <- round(seq(1, nr, length.out = new_nr))
-    idx_c <- round(seq(1, nc, length.out = new_nc))
-    gray_mat <- gray_mat[idx_r, idx_c, drop = FALSE]
-    nr <- nrow(gray_mat); nc <- ncol(gray_mat)
-  }
 
-  F_mat <- stats::fft(as.complex(gray_mat))
-  log_amp <- log(Mod(F_mat) + 1e-8)
-  phase <- Arg(F_mat)
-
-  # Box-filter averaging via reflection padding + separable sliding sums.
-  k <- min(3L, floor(min(nr, nc) / 8))
-  if (k < 1L) k <- 1L
-  sz <- 2 * k + 1L
-  pad <- k
-  rp <- c((nr - pad + 1L):1L, seq_len(nr), nr:(nr - pad + 1L))
-  rp[rp < 1] <- 1; rp[rp > nr] <- nr
-  cp <- c((nc - pad + 1L):1L, seq_len(nc), nc:(nc - pad + 1L))
-  cp[cp < 1] <- 1; cp[cp > nc] <- nc
-  padded <- gray_mat[rp, cp, drop = FALSE]
-  avg <- box_mean_padded(padded, nr, nc, sz)
-
-  spectral_residual <- log_amp - avg
-  S <- Re(stats::fft(spectral_residual * exp(1i * phase), inverse = TRUE))
-  S <- (abs(S) / (nr * nc))^2
-  S <- (S - min(S)) / (diff(range(S)) + 1e-8)
+  # fft() on a matrix is the 2-D transform; keep the dims.
+  spectrum <- stats::fft(gray_mat)
+  log_amp <- log(Mod(spectrum) + 1e-8)
+  # 3x3 local average of the log amplitude, repeating the edge values.
+  padded <- log_amp[c(1L, seq_len(nr), nr), c(1L, seq_len(nc), nc)]
+  residual <- log_amp - box_mean_padded(padded, nr, nc, 3L)
+  S <- Mod(stats::fft(exp(residual + 1i * Arg(spectrum)), inverse = TRUE))^2
+  S <- gaussian_weights(nr) %*% S %*% t(gaussian_weights(nc))
+  peak <- max(S) / mean(S)
+  S <- (S - min(S)) / (diff(range(S)) + 1e-300)
 
   threshold <- mean(S) + stats::sd(S)
   salient <- S > threshold
@@ -96,16 +88,15 @@ spectral_residual_saliency <- function(gray_mat) {
     centroid_y <- 0.5; centroid_x <- 0.5
     bbox_width <- 0; bbox_height <- 0; bbox_area <- 0; bbox_aspect <- 0
   }
-  peak <- max(S)
   list(map = S, coverage = coverage,
        centroid_x = centroid_x, centroid_y = centroid_y, peak = peak,
        bbox_width = bbox_width, bbox_height = bbox_height,
        bbox_area = bbox_area, bbox_aspect = bbox_aspect)
 }
 
-#' Face coverage ratio from cascade face detection
+#' Face coverage ratio from face detection
 #'
-#' Wraps image.libfacedetection (Haar/LBP cascade, not a CNN) to compute
+#' Wraps image.libfacedetection (a small pretrained CNN) to compute
 #' the largest detected face bounding-box area as a fraction of frame area.
 #'
 #' @param img A magick image object.
@@ -179,7 +170,10 @@ geometric_features <- function(img) {
              spatial_detail = 0, spatial_cv = 0))
   }
 
-  sal <- spectral_residual_saliency(mat)
+  # Hou & Zhang work at 64 pixels wide.
+  sal <- spectral_residual_saliency(
+    gray_matrix(magick::image_resize(gray_img, "64x")) / 255
+  )
   sal_map <- sal$map
   sal_nr <- nrow(sal_map)
   upper_half <- sal_map[1:(sal_nr %/% 2), , drop = FALSE]

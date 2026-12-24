@@ -22,11 +22,20 @@ Classify the cinematographic shot scale of each frame using a classical
 Random Forest trained on engineered features. The classifier follows
 Canini, Benini & Leonardi (2011): it extracts interpretable, formula-based
 features — spectral residual saliency (Hou & Zhang, 2007), face coverage
-ratio (cascade detector, non-CNN), geometric and texture cues — and passes
-them to a Random Forest trained on the CineScale
-benchmark. The entire pipeline runs on CPU with no deep-learning dependency.
+ratio, geometric and texture cues — and passes them to a Random Forest
+trained on the CineScale benchmark. Everything runs locally on the CPU. The
+face-coverage feature comes from libfacedetection, a small pretrained CNN;
+every other feature is formula-based.
 }
 \details{
+\subsection{Accuracy}{
+
+On 13 CineScale films kept out of training (3,276 frames, equal numbers of
+each class), 64\% of frames are classified correctly, against 33\% for
+guessing. Recall is 88\% for Long, 54\% for Close and 51\% for Medium, so treat
+single-frame labels with care and prefer film-level proportions.
+}
+
 \subsection{Shot Scale Categories}{
 
 The classifier assigns one of three broad shot scale categories:\tabular{ll}{

@@ -8,13 +8,14 @@ video_extract_shots(
   video_path,
   fps = 2,
   method = c("adaptive", "content", "histogram"),
-  threshold = 0.5,
+  threshold = NULL,
   adaptive_threshold = 3,
   window = 2,
   min_content_val = 15,
   min_scene_len = NULL,
-  output_dir = tempdir(),
-  position = "middle"
+  output_dir = tempfile("tidylens_"),
+  position = "middle",
+  prefix = "frame"
 )
 }
 \arguments{
@@ -25,7 +26,8 @@ video_extract_shots(
 \item{method}{Shot-detection method: \code{"adaptive"} (default), \code{"content"}, or
 \code{"histogram"} (pre-1.x behaviour). See \code{\link[=detect_shot_changes]{detect_shot_changes()}}.}
 
-\item{threshold}{Shot detection threshold (histogram & content methods). Higher = fewer cuts.}
+\item{threshold}{Shot detection threshold (histogram & content methods). Higher = fewer cuts.
+\code{NULL} (default) picks a value suited to the method; see \code{\link[=detect_shot_changes]{detect_shot_changes()}}.}
 
 \item{adaptive_threshold}{Adaptive ratio cutoff (adaptive method). Default 3.0.}
 
@@ -36,10 +38,14 @@ video_extract_shots(
 \item{min_scene_len}{Minimum gap between cuts, in analysis frames. By default the gap
 is derived from \code{fps} (about 0.25 s) to suppress flash/strobe; set to 0 to disable.}
 
-\item{output_dir}{Directory for temporary frames. Default \code{tempdir()}.}
+\item{output_dir}{Directory for extracted frames. Default is a new temporary
+directory for each call.}
 
 \item{position}{Which frame to keep for each shot: \code{"first"}, \code{"middle"},
 or \code{"last"}. Default \code{"middle"}.}
+
+\item{prefix}{Filename prefix for extracted frames. Default \code{"frame"}. With
+several videos, \verb{_v1}, \verb{_v2}, ... is appended so their frames stay separate.}
 }
 \value{
 A tibble with one row per shot containing:

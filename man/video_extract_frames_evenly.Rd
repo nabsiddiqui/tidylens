@@ -7,7 +7,7 @@
 video_extract_frames_evenly(
   video_path,
   n = 10,
-  output_dir = tempdir(),
+  output_dir = tempfile("tidylens_"),
   format = "jpg"
 )
 }

@@ -15,7 +15,9 @@ NULL
 #' @param every Extract one frame every `every` seconds. Default 1 (one frame
 #'   per second). Internally converted to `fps = 1 / every`. Mutually exclusive
 #'   with `fps`.
-#' @param output_dir Directory to save extracted frames. Default is `tempdir()`.
+#' @param output_dir Directory to save extracted frames. Default is a new
+#'   temporary directory for each call, so extracting a second video does not
+#'   overwrite the frames of the first.
 #' @param fps Frames per second to extract. Mutually exclusive with `every`.
 #'   Provided for advanced use; prefer `every` for readability.
 #' @param format Output image format. Default `"jpg"`.
@@ -39,7 +41,7 @@ NULL
 #' }
 video_extract_frames_by_seconds <- function(video_path,
                                  every = 1,
-                                 output_dir = tempdir(),
+                                 output_dir = tempfile("tidylens_"),
                                  fps = NULL,
                                  format = "jpg",
                                  prefix = "frame") {
@@ -299,7 +301,7 @@ video_get_info <- function(video_path) {
 #' @export
 video_extract_frames_evenly <- function(video_path,
                                 n = 10,
-                                output_dir = tempdir(),
+                                output_dir = tempfile("tidylens_"),
                                 format = "jpg") {
   info <- video_get_info(video_path)
 
@@ -333,7 +335,8 @@ video_extract_frames_evenly <- function(video_path,
 #' @param method Shot-detection method: `"adaptive"` (default), `"content"`,
 #'   or `"histogram"` (original pre-1.x behaviour).
 #' @param threshold Threshold for the histogram and content methods. Higher =
-#'   fewer cuts. Default 0.5.
+#'   fewer cuts. `NULL` (default) uses 0.5 for `"histogram"` (0-1 scale) and 27
+#'   for `"content"` (0-255 scale, the PySceneDetect default).
 #' @param adaptive_threshold Adaptive ratio cutoff (adaptive method). Default 3.0.
 #' @param window Rolling-mean half-width in frames (adaptive method). Default 2.
 #' @param min_content_val Minimum absolute HSV score to register a cut
@@ -389,7 +392,7 @@ video_extract_frames_evenly <- function(video_path,
 #' @export
 detect_shot_changes <- function(frames,
                                  method = c("adaptive", "content", "histogram"),
-                                threshold = 0.5,
+                                threshold = NULL,
                                 adaptive_threshold = 3.0,
                                 window = 2,
                                 min_content_val = 15,
@@ -403,6 +406,8 @@ detect_shot_changes <- function(frames,
   }
 
   method <- match.arg(method)
+
+  if (is.null(threshold)) threshold <- if (method == "content") 27 else 0.5
 
   # Per-frame descriptors depend on method
   if (method == "histogram") {
@@ -554,14 +559,18 @@ build_shots <- function(cuts, n, frames) {
 #' @param method Shot-detection method: `"adaptive"` (default), `"content"`, or
 #'   `"histogram"` (pre-1.x behaviour). See [detect_shot_changes()].
 #' @param threshold Shot detection threshold (histogram & content methods). Higher = fewer cuts.
+#'   `NULL` (default) picks a value suited to the method; see [detect_shot_changes()].
 #' @param adaptive_threshold Adaptive ratio cutoff (adaptive method). Default 3.0.
 #' @param window Rolling-mean half-width (adaptive method). Default 2.
 #' @param min_content_val Minimum absolute HSV score to cut (adaptive method). Default 15.
 #' @param min_scene_len Minimum gap between cuts, in analysis frames. By default the gap
 #'   is derived from `fps` (about 0.25 s) to suppress flash/strobe; set to 0 to disable.
-#' @param output_dir Directory for temporary frames. Default `tempdir()`.
+#' @param output_dir Directory for extracted frames. Default is a new temporary
+#'   directory for each call.
 #' @param position Which frame to keep for each shot: `"first"`, `"middle"`,
 #'   or `"last"`. Default `"middle"`.
+#' @param prefix Filename prefix for extracted frames. Default `"frame"`. With
+#'   several videos, `_v1`, `_v2`, ... is appended so their frames stay separate.
 #'
 #' @return A tibble with one row per shot containing:
 #'   - `shot_id`: Sequential shot number.
@@ -598,19 +607,20 @@ build_shots <- function(cuts, n, frames) {
 video_extract_shots <- function(video_path,
                                 fps = 2,
                                 method = c("adaptive", "content", "histogram"),
-                                threshold = 0.5,
+                                threshold = NULL,
                                 adaptive_threshold = 3.0,
                                 window = 2,
                                 min_content_val = 15,
                                 min_scene_len = NULL,
-                                output_dir = tempdir(),
-                                position = "middle") {
+                                output_dir = tempfile("tidylens_"),
+                                position = "middle",
+                                prefix = "frame") {
 
   # Handle multiple videos
   if (length(video_path) > 1) {
-    all_shots <- lapply(video_path, function(vp) {
+    all_shots <- lapply(seq_along(video_path), function(i) {
       video_extract_shots(
-        vp,
+        video_path[i],
         fps = fps,
         method = method,
         threshold = threshold,
@@ -619,7 +629,8 @@ video_extract_shots <- function(video_path,
         min_content_val = min_content_val,
         min_scene_len = min_scene_len,
         output_dir = output_dir,
-        position = position
+        position = position,
+        prefix = paste0(prefix, "_v", i)
       )
     })
     result <- dplyr::bind_rows(all_shots)
@@ -633,12 +644,12 @@ video_extract_shots <- function(video_path,
   video_info <- video_get_info(video_path)
   video_fps <- video_info$fps[1]
   duration <- video_info$duration[1]
-  video_source_path <- normalizePath(video_path, mustWork = FALSE)
 
   cli::cli_alert_info("Video: {round(duration, 1)}s at {round(video_fps, 1)} fps")
 
   # Extract frames at specified analysis fps
-  frames <- video_extract_frames_by_seconds(video_path, output_dir = output_dir, fps = fps)
+  frames <- video_extract_frames_by_seconds(video_path, output_dir = output_dir,
+                                            fps = fps, prefix = prefix)
 
   # Detect shot changes
   method <- match.arg(method)
@@ -683,11 +694,8 @@ video_extract_shots <- function(video_path,
   # Combine representative frame's tl_frames columns with shot timing columns
   shot_cols <- shots[, c("shot_id", "start_time", "end_time", "duration",
                          "start_frame", "end_frame", "n_frames")]
-  result <- dplyr::bind_cols(
-    shot_frames,
-    tibble::tibble(video_source = video_source_path),
-    shot_cols
-  )
+  # (shot_frames already carries video_source)
+  result <- dplyr::bind_cols(shot_frames, shot_cols)
 
   # Add the tl_frames class so frame_extract_* functions work on it
   class(result) <- c("tl_frames", class(result))
@@ -724,9 +732,17 @@ load_scale_bundle <- function() {
 #' Random Forest trained on engineered features. The classifier follows
 #' Canini, Benini & Leonardi (2011): it extracts interpretable, formula-based
 #' features — spectral residual saliency (Hou & Zhang, 2007), face coverage
-#' ratio (cascade detector, non-CNN), geometric and texture cues — and passes
-#' them to a Random Forest trained on the CineScale
-#' benchmark. The entire pipeline runs on CPU with no deep-learning dependency.
+#' ratio, geometric and texture cues — and passes them to a Random Forest
+#' trained on the CineScale benchmark. Everything runs locally on the CPU. The
+#' face-coverage feature comes from libfacedetection, a small pretrained CNN;
+#' every other feature is formula-based.
+#'
+#' ## Accuracy
+#'
+#' On 13 CineScale films kept out of training (3,276 frames, equal numbers of
+#' each class), 64% of frames are classified correctly, against 33% for
+#' guessing. Recall is 88% for Long, 54% for Close and 51% for Medium, so treat
+#' single-frame labels with care and prefer film-level proportions.
 #'
 #' ## Shot Scale Categories
 #'
@@ -765,6 +781,13 @@ frame_classify_scale <- function(tl_frames) {
 
   if (!requireNamespace("ranger", quietly = TRUE)) {
     cli::cli_abort("Package {.pkg ranger} is required for shot scale classification. Install with: install.packages('ranger')")
+  }
+
+  if (!requireNamespace("image.libfacedetection", quietly = TRUE)) {
+    cli::cli_warn(c(
+      "Package {.pkg image.libfacedetection} is not installed, so every frame is treated as having no faces.",
+      "i" = "Shot scale will be less accurate. Install with: install.packages('image.libfacedetection', repos = 'https://bnosac.r-universe.dev')"
+    ))
   }
 
   bundle <- load_scale_bundle()
@@ -806,7 +829,7 @@ frame_classify_scale <- function(tl_frames) {
     names(pred_df) <- feature_names
     probs <- predict(bundle$model, pred_df)$predictions
     if (!is.null(dim(probs))) {
-      pred_idx <- max.col(probs)
+      pred_idx <- max.col(probs, ties.method = "first")
       ok_idx <- which(ok)
       shot_scale[ok_idx] <- colnames(probs)[pred_idx]
       shot_confidence[ok_idx] <- as.numeric(probs[cbind(seq_along(pred_idx), pred_idx)])
@@ -836,7 +859,8 @@ frame_classify_scale <- function(tl_frames) {
 #'   decided by the codec (typically every 1-2 seconds), not by content.
 #'
 #' @param video_path Path to video file (single file or vector of paths).
-#' @param output_dir Directory to save extracted keyframes. Default `tempdir()`.
+#' @param output_dir Directory to save extracted keyframes. Default is a new
+#'   temporary directory for each call.
 #' @param format Output image format. Default `"jpg"`.
 #' @param prefix Filename prefix for extracted frames. Default `"keyframe"`.
 #'
@@ -858,7 +882,7 @@ frame_classify_scale <- function(tl_frames) {
 #' keyframes <- video_extract_keyframes("film.mp4")
 #' }
 video_extract_keyframes <- function(video_path,
-                                     output_dir = tempdir(),
+                                     output_dir = tempfile("tidylens_"),
                                      format = "jpg",
                                      prefix = "keyframe") {
   if (!requireNamespace("av", quietly = TRUE)) {

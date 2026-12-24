@@ -7,7 +7,7 @@
 detect_shot_changes(
   frames,
   method = c("adaptive", "content", "histogram"),
-  threshold = 0.5,
+  threshold = NULL,
   adaptive_threshold = 3,
   window = 2,
   min_content_val = 15,
@@ -23,7 +23,8 @@ detect_shot_changes(
 or \code{"histogram"} (original pre-1.x behaviour).}
 
 \item{threshold}{Threshold for the histogram and content methods. Higher =
-fewer cuts. Default 0.5.}
+fewer cuts. \code{NULL} (default) uses 0.5 for \code{"histogram"} (0-1 scale) and 27
+for \code{"content"} (0-255 scale, the PySceneDetect default).}
 
 \item{adaptive_threshold}{Adaptive ratio cutoff (adaptive method). Default 3.0.}
 

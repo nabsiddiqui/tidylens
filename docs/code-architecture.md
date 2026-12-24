@@ -6,7 +6,7 @@ Tidylens is an R package for classical film-frame analysis. The package turns vi
 
 1. Film-first public API: users start from `video_*()` and `frame_extract_*()`.
 2. One row per frame or representative shot frame.
-3. Classical, inspectable algorithms only: no CNNs, no cloud APIs, no opaque model services.
+3. Classical, inspectable algorithms, run locally: no cloud APIs, no opaque model services. The one exception is face detection (libfacedetection, a small pretrained CNN), used by `frame_detect_faces()` and `frame_classify_scale()`.
 4. Tidy outputs: analysis functions add columns and return tibbles.
 5. Optional dependencies stay optional: `av` for video extraction, `image.libfacedetection` for face detection, `ranger` for the packaged shot-scale model.
 

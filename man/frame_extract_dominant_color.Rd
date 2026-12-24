@@ -4,24 +4,26 @@
 \alias{frame_extract_dominant_color}
 \title{Extract dominant color}
 \usage{
-frame_extract_dominant_color(tl_frames, downsample = 100)
+frame_extract_dominant_color(tl_frames, downsample = 200)
 }
 \arguments{
 \item{tl_frames}{A tl_frames tibble.}
 
-\item{downsample}{Maximum side length for analysis. Default 100.}
+\item{downsample}{Maximum side length for analysis. Default 200.}
 }
 \value{
 The input tibble with added columns:
 \itemize{
 \item \code{dominant_color_hex}: Hex code of the dominant color.
 \item \code{dominant_color_r/g/b}: RGB components (0-255).
-\item \code{dominant_color_proportion}: What fraction of pixels are this color.
+\item \code{dominant_color_proportion}: Fraction of pixels in the dominant cell.
 }
 }
 \description{
-Find the average (single-cluster dominant) color in an image. A one-cluster
-k-means solution equals the per-channel mean, which is used here directly.
+Find the color that covers the most of an image. Pixels are grouped into
+512 broad color cells (8 levels per RGB channel); the result is the average
+of the pixels in the fullest cell. For the average of the whole image use
+\code{\link[=frame_extract_color_mean]{frame_extract_color_mean()}}.
 }
 \seealso{
 Other color: 

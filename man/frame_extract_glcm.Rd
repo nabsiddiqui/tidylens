@@ -24,8 +24,8 @@ The input tibble with added columns:
 \item \code{glcm_contrast}: Local variation. 0 for a constant image; higher = busier.
 \item \code{glcm_homogeneity}: Inverse of contrast weighted by closeness to the
 diagonal. 1 for a constant image; lower = more variation.
-\item \code{glcm_energy} (a.k.a. angular second moment): Uniformity of the
-co-occurrence distribution. 1 for a constant image; lower = more spread.
+\item \code{glcm_energy} (square root of the angular second moment): Uniformity of
+the co-occurrence distribution. 1 for a constant image; lower = more spread.
 \item \code{glcm_entropy}: Shannon entropy of the normalised GLCM. 0 for a constant
 image; higher = more disordered texture.
 \item \code{glcm_correlation}: Linear dependence of neighbouring gray levels,

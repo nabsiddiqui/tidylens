@@ -13,7 +13,7 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
 
 Tidylens is a classical, local-first toolkit for film-frame analysis in R. It converts video files into tidy `tl_frames` tibbles, adds inspectable visual features, and detects shots and shot scales.
 
-The v3.x API is intentionally narrow: no CNNs, no cloud APIs, and no opaque model services.
+The v3.x API is intentionally narrow: no cloud APIs and no opaque model services. Features are formula-based, except that face detection (used by `frame_detect_faces()` and `frame_classify_scale()`) relies on libfacedetection, a small pretrained CNN that runs locally.
 
 ## Install
 

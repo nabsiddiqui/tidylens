@@ -1,3 +1,43 @@
+# tidylens 3.4.1
+
+## Fixed (output values change)
+
+* `frame_extract_dominant_color()` now returns the most common color group and
+  its share of pixels. It used to return the average color of the whole frame,
+  which is what `frame_extract_color_mean()` is for. Its default `downsample` is
+  now 200, matching `frame_extract_all()`.
+* `frame_classify_scale()` now uses the spectral residual saliency method as
+  published by Hou & Zhang (2007), checked against an independent version. The
+  Random Forest was retrained on 74 CineScale films to match. Held-out accuracy
+  is unchanged at about 64%, but individual labels can differ.
+* `glcm_correlation` used per-row vectors instead of the scalar mean gray level,
+  which inflated it. It now matches scikit-image.
+* `frame_extract_center_bias()` centers its region exactly; it was one pixel too
+  large on the top and left.
+* `frame_extract_hue_histogram()` no longer misplaces hues that fall exactly on
+  a bin edge.
+* `detect_shot_changes()` and `video_extract_shots()` with `method = "content"`
+  default to a threshold of 27. The old default of 0.5 made nearly every frame
+  its own shot. The `"histogram"` default is still 0.5.
+
+## Fixed (errors and data mix-ups)
+
+* `video_extract_shots()` with several videos no longer overwrites the first
+  video's frames with the last one's. Extraction functions now default to a new
+  temporary directory per call, so separate calls cannot collide either.
+* `video_extract_shots()` returns one `video_source` column instead of two
+  renamed copies.
+* Black-and-white films no longer crash `frame_extract_hue_histogram()` and
+  `frame_extract_all()`.
+* An unreadable frame gives `NA` in its own row instead of an error.
+* `frame_detect_faces()` holds one full-size frame per worker in memory instead
+  of all of them.
+* `frame_classify_scale()` breaks exact ties the same way every time.
+* `frame_classify_scale()` warns when `image.libfacedetection` is missing, since
+  every frame is then treated as having no faces.
+* Documentation no longer says the package uses no CNNs: face detection, and so
+  shot scale, relies on libfacedetection, a small pretrained CNN run locally.
+
 # tidylens 3.4.0
 
 ## New

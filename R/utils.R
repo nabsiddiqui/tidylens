@@ -95,7 +95,8 @@ cached_frame_image <- function(path, downsample = NULL) {
     attr(img, "tl_downsample") <- ds_key(downsample)
     img
   }
-  if (!tl_cache_enabled()) {
+  # Full-resolution frames are never cached: a film's worth would exhaust memory.
+  if (!tl_cache_enabled() || ds_key(downsample) == 0) {
     return(read_it())
   }
   key <- tl_cache_key(path, downsample)
@@ -258,19 +259,23 @@ map_images <- function(tl_frames, fn, downsample = NULL, msg = "Processing image
   cores <- resolve_cores(cores, n)
   if (n < 2L) cores <- 1L
 
-  # Load (or fetch from cache) sequentially so forked workers inherit the
-  # cached magick objects instead of every worker re-decoding the file.
-  imgs <- vector("list", n)
-  for (i in seq_len(n)) {
-    imgs[[i]] <- tryCatch(
+  load_one <- function(i) {
+    tryCatch(
       cached_frame_image(paths[i], downsample),
       error = function(e) tl_error(conditionMessage(e))
     )
   }
 
+  # Downsampled frames are loaded (or fetched from cache) sequentially so forked
+  # workers inherit the cached magick objects instead of re-decoding the file.
+  # Full-resolution frames are loaded one at a time and freed after use.
+  full_res <- ds_key(downsample) == 0
+  imgs <- if (full_res) NULL else lapply(seq_len(n), load_one)
+
   run_one <- function(i) {
-    img <- imgs[[i]]
+    img <- if (full_res) load_one(i) else imgs[[i]]
     if (is_tl_error(img)) return(img)
+    if (full_res) on.exit(magick::image_destroy(img), add = TRUE)
     tryCatch(fn(img), error = function(e) tl_error(conditionMessage(e)))
   }
 
@@ -289,7 +294,8 @@ map_images <- function(tl_frames, fn, downsample = NULL, msg = "Processing image
   for (i in seq_len(n)) {
     if (is_tl_error(results[[i]])) {
       cli::cli_warn("Error processing {basename(paths[i])}: {results[[i]]$message}")
-      results[[i]] <- NULL
+      # `[[<-` with NULL would delete the slot and shift every later frame.
+      results[i] <- list(NULL)
     }
   }
 
@@ -327,8 +333,9 @@ bind_results <- function(tl_frames, results) {
 
 coerce_column <- function(vals) {
   non_na <- purrr::discard(vals, function(v) length(v) == 0 || (length(v) == 1 && is.na(v)))
+  # Every value missing (e.g. dominant_hue across a black-and-white film).
+  if (length(non_na) == 0) return(rep(NA_real_, length(vals)))
   template <- non_na[[1]]
-  if (is.null(template)) return(NA_real_)          # all failed -> numeric NA
   if (is.integer(template)) return(vapply(vals, function(v) if (is.null(v) || is.na(v)) NA_integer_ else as.integer(v), integer(1)))
   if (is.character(template)) return(vapply(vals, function(v) if (is.null(v) || is.na(v)) NA_character_ else as.character(v), character(1)))
   vapply(vals, function(v) if (is.null(v) || is.na(v)) NA_real_ else as.numeric(v), numeric(1))

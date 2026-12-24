@@ -20,6 +20,7 @@ The input tibble with added columns:
 }
 }
 \description{
-Detect faces using the image.libfacedetection package.
+Detect faces using the image.libfacedetection package, a small pretrained
+CNN that runs locally.
 }
 \concept{detection}

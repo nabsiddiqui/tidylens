@@ -40,7 +40,8 @@ return all-zero bins.
 }
 \description{
 Compute a uniform-LBP histogram (Ojala, Pietikainen & Maenpaa, 2002) as a
-rotation-invariant micro-texture descriptor. This is a no-CNN \emph{vector
+micro-texture descriptor. Each uniform pattern keeps its own bin, so the
+histogram is \emph{not} rotation-invariant. This is a no-CNN \emph{vector
 representation}: one fixed-length histogram per frame, comparable across
 frames and usable for similarity / clustering / nearest-neighbour search
 alongside the existing \code{frame_extract_color_histogram()}.

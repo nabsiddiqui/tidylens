@@ -44,7 +44,7 @@ frame_classify_scale()
 
 ## v3.x Removals
 
-Tidylens is a classical, local, no-CNN film-frame analysis toolkit. The public workflow starts from video files rather than still-image collections.
+Tidylens is a classical, local film-frame analysis toolkit. Only face detection uses a CNN (libfacedetection). The public workflow starts from video files rather than still-image collections.
 
 Vector representations are `frame_extract_color_histogram()` and `frame_extract_lbp_histogram()`.
 
