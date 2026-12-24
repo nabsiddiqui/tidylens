@@ -2,7 +2,8 @@
 # video_extract_frames_by_seconds `every` argument, and video_extract_shots
 # position validation.
 library(tidylens)
-suppressPackageStartupMessages({library(magick); library(av)})
+suppressPackageStartupMessages(library(magick))
+if (requireNamespace("av", quietly = TRUE)) suppressPackageStartupMessages(library(av))
 
 # Helper: build a tiny mp4 video at a given fps.
 write_test_video <- function(n = 12, fps = 6, dir = tempdir(), prefix = "ft") {
@@ -34,6 +35,7 @@ test_that("video_extract_keyframes returns a tl_frames tibble", {
 })
 
 test_that("video_extract_keyframes errors on missing file", {
+  skip_if_not_installed("av")
   expect_error(video_extract_keyframes("nonexistent.mp4"), "not found")
 })
 

@@ -22,6 +22,7 @@ Measure how well the image follows the rule of thirds composition.
 }
 \seealso{
 Other fluency: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_center_bias}()},
 \code{\link{frame_extract_fluency_metrics}()},
 \code{\link{frame_extract_visual_complexity}()}

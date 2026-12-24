@@ -28,6 +28,7 @@ Center bias is common in film and photography compositions.
 }
 \seealso{
 Other fluency: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_fluency_metrics}()},
 \code{\link{frame_extract_rule_of_thirds}()},
 \code{\link{frame_extract_visual_complexity}()}

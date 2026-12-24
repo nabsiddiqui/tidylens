@@ -77,6 +77,15 @@ shots <- shots |> frame_classify_scale()
 
 ## Per-Frame Features
 
+The fastest path is `frame_extract_all()`, which computes every scalar feature
+in one pass with a single decode per image:
+
+```r
+frames <- frames |> frame_extract_all()
+```
+
+Or add features a la carte, in any combination:
+
 ```r
 frames <- frames |>
   frame_extract_brightness() |>
@@ -88,6 +97,12 @@ frames <- frames |>
   frame_extract_sharpness() |>
   frame_extract_color_histogram()
 ```
+
+Decoded frames and pixel arrays are cached in memory across calls, so chained
+`frame_extract_*()` functions read each file once. Frame loops run in parallel
+when available: set `options(tidylens.cores = 6)` to choose the number of
+workers (defaults to up to 4 for 8+ frames on Unix). `clear_tidylens_cache()`
+frees the cache; `options(tidylens.cache = FALSE)` disables it.
 
 Selected feature families:
 
@@ -109,9 +124,7 @@ library(tidylens)
 
 shots <- video_extract_shots("movie.mp4") |>
   frame_classify_scale() |>
-  frame_extract_colourfulness() |>
-  frame_extract_warmth() |>
-  frame_extract_fluency_metrics()
+  frame_extract_all()
 ```
 
 ---
@@ -124,7 +137,7 @@ shots <- video_extract_shots("movie.mp4") |>
 
 ### Frame Features
 
-`frame_extract_brightness()`, `frame_extract_color_mean()`, `frame_extract_color_median()`, `frame_extract_color_mode()`, `frame_extract_saturation()`, `frame_extract_colourfulness()`, `frame_extract_warmth()`, `frame_extract_dominant_color()`, `frame_extract_color_variance()`, `frame_extract_color_moments()`, `frame_extract_hue_histogram()`, `frame_extract_fluency_metrics()`, `frame_extract_rule_of_thirds()`, `frame_extract_visual_complexity()`, `frame_extract_center_bias()`, `frame_extract_glcm()`, `frame_extract_sharpness()`, `frame_extract_contrast()`, `frame_extract_color_histogram()`, `frame_extract_lbp_histogram()`
+`frame_extract_all()`, `frame_extract_brightness()`, `frame_extract_color_mean()`, `frame_extract_color_median()`, `frame_extract_color_mode()`, `frame_extract_saturation()`, `frame_extract_colourfulness()`, `frame_extract_warmth()`, `frame_extract_dominant_color()`, `frame_extract_color_variance()`, `frame_extract_color_moments()`, `frame_extract_hue_histogram()`, `frame_extract_fluency_metrics()`, `frame_extract_rule_of_thirds()`, `frame_extract_visual_complexity()`, `frame_extract_center_bias()`, `frame_extract_glcm()`, `frame_extract_sharpness()`, `frame_extract_contrast()`, `frame_extract_color_histogram()`, `frame_extract_lbp_histogram()`
 
 ### Detection And Classification
 
@@ -132,7 +145,7 @@ shots <- video_extract_shots("movie.mp4") |>
 
 ### Utilities
 
-`is_tl_frames()`
+`is_tl_frames()`, `clear_tidylens_cache()`
 
 ---
 

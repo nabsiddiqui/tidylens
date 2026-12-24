@@ -61,7 +61,8 @@ binary patterns. \emph{IEEE Transactions on Pattern Analysis and Machine
 Intelligence}, 24(7), 971-987.
 }
 \seealso{
-Other texture:
+Other texture: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_contrast}()},
 \code{\link{frame_extract_glcm}()},
 \code{\link{frame_extract_sharpness}()}

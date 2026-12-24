@@ -29,6 +29,7 @@ video_extract_keyframes()
 video_extract_shots()
 
 # Frame features
+frame_extract_all()
 frame_extract_brightness()
 frame_extract_colourfulness()
 frame_extract_warmth()

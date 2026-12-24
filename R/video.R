@@ -460,42 +460,24 @@ detect_shot_changes <- function(frames,
 
 # Per-frame normalised RGB color histograms (vector of length bins*3).
 compute_histograms <- function(frames, bins, downsample) {
-  cli::cli_progress_bar("Computing histograms", total = nrow(frames))
-  out <- vector("list", nrow(frames))
   bin_width <- 256 / bins
-  for (i in seq_len(nrow(frames))) {
-    img <- magick::image_read(frames$local_path[i])
-    if (!is.null(downsample)) {
-      img <- magick::image_resize(img, paste0(downsample, "x"))
-    }
-    data <- as.integer(magick::image_data(img, channels = "rgb"))
+  map_images(frames, function(img) {
+    data <- rgb_array(img)
     h_r <- tabulate(as.integer(as.vector(data[, , 1]) / bin_width) + 1L, nbins = bins)
     h_g <- tabulate(as.integer(as.vector(data[, , 2]) / bin_width) + 1L, nbins = bins)
     h_b <- tabulate(as.integer(as.vector(data[, , 3]) / bin_width) + 1L, nbins = bins)
     total <- sum(h_r) + sum(h_g) + sum(h_b)
-    out[[i]] <- c(h_r, h_g, h_b) / total
-    cli::cli_progress_update()
-  }
-  cli::cli_progress_done()
-  out
+    c(h_r, h_g, h_b) / total
+  }, downsample = downsample, msg = "Computing histograms")
 }
 
 # Per-frame HSV planes (H, S, V as integer matrices, 0-255).
 compute_hsv_planes <- function(frames, downsample) {
-  cli::cli_progress_bar("Computing HSV frames", total = nrow(frames))
-  out <- vector("list", nrow(frames))
-  for (i in seq_len(nrow(frames))) {
-    img <- magick::image_read(frames$local_path[i])
-    if (!is.null(downsample)) {
-      img <- magick::image_resize(img, paste0(downsample, "x"))
-    }
+  map_images(frames, function(img) {
     img <- magick::image_convert(img, colorspace = "HSV")
     data <- as.integer(magick::image_data(img, channels = "rgb"))  # H,S,V in the 3 planes
-    out[[i]] <- list(h = data[, , 1], s = data[, , 2], v = data[, , 3])
-    cli::cli_progress_update()
-  }
-  cli::cli_progress_done()
-  out
+    list(h = data[, , 1], s = data[, , 2], v = data[, , 3])
+  }, downsample = downsample, msg = "Computing HSV frames")
 }
 
 # PySceneDetect ContentDetector score: mean of per-channel mean(|delta|).
@@ -516,19 +498,18 @@ adaptive_cuts <- function(diffs, adaptive_threshold, window, min_content_val) {
   m <- length(diffs)
   if (m == 0) return(integer(0))
 
-  cuts <- integer(0)
-  for (t in seq_len(m)) {
-    st <- diffs[t]
-    if (st < min_content_val) next
-    lo <- max(1, t - window)
-    hi <- min(m, t + window)
-    neighbours <- diffs[setdiff(seq(lo, hi), t)]
-    if (length(neighbours) == 0) next
-    mu <- mean(neighbours)
-    ratio <- if (abs(mu) < 1e-9) 255.0 else min(st / mu, 255.0)
-    if (ratio >= adaptive_threshold) cuts <- c(cuts, t)
-  }
-  cuts
+  # Vectorised rolling mean over +/- window neighbours (excluding self) using
+  # prefix sums, so selection is O(m) rather than a growing c() loop.
+  prefix <- c(0, cumsum(diffs))
+  idx <- seq_len(m)
+  lo <- pmax(1L, idx - window)
+  hi <- pmin(m, idx + window)
+  n_nb <- hi - lo
+  sum_nb <- (prefix[hi + 1L] - prefix[lo]) - diffs
+  mu <- ifelse(n_nb > 0, sum_nb / pmax(n_nb, 1L), 0)
+  ratio <- ifelse(abs(mu) < 1e-9, 255.0, pmin(diffs / ifelse(mu == 0, 1, mu), 255.0))
+  cuts <- idx[diffs >= min_content_val & n_nb > 0 & ratio >= adaptive_threshold]
+  as.integer(cuts)
 }
 
 # Assemble the shot tibble from cut positions (indices into diffs / frames).
@@ -716,6 +697,27 @@ video_extract_shots <- function(video_path,
   result
 }
 
+.tl_model_cache <- new.env(parent = emptyenv())
+
+load_scale_bundle <- function() {
+  model_path <- system.file("models", "shot_scale_classical.rds",
+                            package = "tidylens")
+  if (!nzchar(model_path)) {
+    cli::cli_abort(
+      "Shot scale model not found in package installation.",
+      "i" = "Reinstall the package or run tools/train_shot_scale_classical.R"
+    )
+  }
+  fi <- file.info(model_path)
+  key <- paste(model_path, fi$mtime, fi$size, sep = "|")
+  if (exists(key, envir = .tl_model_cache, inherits = FALSE)) {
+    return(get(key, envir = .tl_model_cache, inherits = FALSE))
+  }
+  bundle <- readRDS(model_path)
+  assign(key, bundle, envir = .tl_model_cache)
+  bundle
+}
+
 #' Classify shot scale
 #'
 #' Classify the cinematographic shot scale of each frame using a classical
@@ -765,37 +767,55 @@ frame_classify_scale <- function(tl_frames) {
     cli::cli_abort("Package {.pkg ranger} is required for shot scale classification. Install with: install.packages('ranger')")
   }
 
-  model_path <- system.file("models", "shot_scale_classical.rds",
-                            package = "tidylens")
-  if (!nzchar(model_path)) {
-    cli::cli_abort(
-      "Shot scale model not found in package installation.",
-      "i" = "Reinstall the package or run tools/train_shot_scale_classical.R"
-    )
-  }
-  bundle <- readRDS(model_path)
+  bundle <- load_scale_bundle()
+  n <- nrow(tl_frames)
 
+  # Extract features for every frame (cached decode, parallel when available),
+  # then predict in one batched ranger call instead of one call per frame.
   results <- map_images(tl_frames, function(img) {
-    tryCatch({
-      info <- magick::image_info(img)
-      feats <- extract_shot_scale_features(img, info)
-      feats_df <- as.data.frame(as.list(feats))
-      if (!is.null(bundle$feature_names)) {
-        feats_df <- feats_df[, bundle$feature_names, drop = FALSE]
-      }
-      probs <- predict(bundle$model, feats_df)$predictions
-      pred_idx <- max.col(probs)
-      list(
-        shot_scale = colnames(probs)[pred_idx],
-        shot_scale_confidence = as.numeric(probs[1, pred_idx])
-      )
-    }, error = function(e) {
-      list(shot_scale = NA_character_,
-           shot_scale_confidence = NA_real_)
-    })
+    info <- magick::image_info(img)
+    extract_shot_scale_features(img, info)
   }, downsample = 400, msg = "Classifying shot scales")
 
-  bind_results(tl_frames, results)
+  first <- NULL
+  for (r in results) if (!is.null(r)) { first <- r; break }
+  if (is.null(first)) {
+    tl_frames$shot_scale <- rep(NA_character_, n)
+    tl_frames$shot_scale_confidence <- rep(NA_real_, n)
+    return(tl_frames)
+  }
+  feature_names <- bundle$feature_names
+  if (is.null(feature_names)) feature_names <- names(first)
+
+  p <- length(feature_names)
+  feat_mat <- matrix(NA_real_, nrow = n, ncol = p,
+                     dimnames = list(NULL, feature_names))
+  for (i in seq_len(n)) {
+    r <- results[[i]]
+    if (is.null(r)) next
+    if (all(feature_names %in% names(r))) {
+      feat_mat[i, ] <- as.numeric(r[feature_names])
+    }
+  }
+
+  shot_scale <- rep(NA_character_, n)
+  shot_confidence <- rep(NA_real_, n)
+  ok <- stats::complete.cases(feat_mat)
+  if (any(ok)) {
+    pred_df <- as.data.frame(feat_mat[ok, , drop = FALSE])
+    names(pred_df) <- feature_names
+    probs <- predict(bundle$model, pred_df)$predictions
+    if (!is.null(dim(probs))) {
+      pred_idx <- max.col(probs)
+      ok_idx <- which(ok)
+      shot_scale[ok_idx] <- colnames(probs)[pred_idx]
+      shot_confidence[ok_idx] <- as.numeric(probs[cbind(seq_along(pred_idx), pred_idx)])
+    }
+  }
+
+  tl_frames$shot_scale <- shot_scale
+  tl_frames$shot_scale_confidence <- shot_confidence
+  tl_frames
 }
 
 #' Extract keyframes (I-frames) from a video

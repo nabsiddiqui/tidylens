@@ -41,7 +41,7 @@ straight from the file. Fast, no shot detection, but the positions are
 decided by the codec (typically every 1-2 seconds), not by content.
 }
 
-Uses \code{\link[av:encoding]{av::av_encode_video()}} with the ffmpeg \code{select=eq(pict_type,I)} filter
+Uses \code{\link[av:av_encode_video]{av::av_encode_video()}} with the ffmpeg \code{select=eq(pict_type,I)} filter
 to pull only I-frames from the video stream. No shot detection is
 performed. If the \code{av} path cannot write an image sequence, falls back to
 \code{system2("ffmpeg", ...)}.

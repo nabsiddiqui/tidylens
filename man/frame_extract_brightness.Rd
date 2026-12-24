@@ -31,6 +31,7 @@ frames <- video_extract_frames_by_seconds("film.mp4", every = 5) |>
 }
 \seealso{
 Other color: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_color_mean}()},
 \code{\link{frame_extract_color_median}()},
 \code{\link{frame_extract_color_mode}()},

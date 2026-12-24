@@ -54,7 +54,8 @@ for image classification. \emph{IEEE Transactions on Systems, Man, and
 Cybernetics}, SMC-3(6), 610-621.
 }
 \seealso{
-Other texture:
+Other texture: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_contrast}()},
 \code{\link{frame_extract_lbp_histogram}()},
 \code{\link{frame_extract_sharpness}()}

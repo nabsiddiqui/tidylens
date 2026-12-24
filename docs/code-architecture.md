@@ -22,7 +22,8 @@ Tidylens is an R package for classical film-frame analysis. The package turns vi
 | `R/detection.R` | Face detection |
 | `R/vector_representations.R` | Color-histogram vector representation |
 | `R/shot_scale_features.R` | Internal engineered features for shot scale |
-| `R/utils.R` | Shared helpers |
+| `R/features.R` | `frame_extract_all()` single-pass feature extraction |
+| `R/utils.R` | Shared helpers, image cache, parallel image mapping |
 
 ## Pipeline
 
@@ -36,8 +37,17 @@ shots <- video_extract_shots("film.mp4") |>
 ## Data Flow
 
 1. `video_extract_*()` writes frame files and returns `tl_frames`.
-2. Per-frame functions validate `tl_frames`, read `local_path`, compute features, and bind result columns.
+2. Per-frame functions validate `tl_frames`, read `local_path` through the decoded-image cache, compute features, and bind result columns.
 3. Shot-level extractors add timing columns (`start_time`, `end_time`, `duration`) and a representative frame per shot.
+
+## Performance
+
+Decoded frames and (for analysis resolutions up to 300px) RGB/grayscale pixel
+arrays are cached in memory per session, so chained `frame_extract_*()` calls
+decode each file once. Frame loops use forked workers when
+`getOption("tidylens.cores")` is set or, on Unix, automatically up to 4 workers
+for 8+ frames. `frame_extract_all()` is the recommended single-pass feature
+extractor; `clear_tidylens_cache()` frees the caches.
 
 ## Removed In v3.x
 

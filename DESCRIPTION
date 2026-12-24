@@ -1,6 +1,6 @@
 Package: tidylens
 Title: Classical Film-Frame Analysis in R
-Version: 3.3.0
+Version: 3.4.0
 Author: Nabeel Siddiqui [aut, cre]
 Maintainer: Nabeel Siddiqui <nabeel@example.com>
 Description: A tidy, pipeable toolkit for classical film-frame analysis in R.

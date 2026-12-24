@@ -22,6 +22,7 @@ Compute visual complexity using multiple measures.
 }
 \seealso{
 Other fluency: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_center_bias}()},
 \code{\link{frame_extract_fluency_metrics}()},
 \code{\link{frame_extract_rule_of_thirds}()}

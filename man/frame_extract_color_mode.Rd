@@ -26,6 +26,7 @@ Compute per-image mode (most frequent) color after binning.
 }
 \seealso{
 Other color: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_brightness}()},
 \code{\link{frame_extract_color_mean}()},
 \code{\link{frame_extract_color_median}()},

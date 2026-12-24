@@ -5,6 +5,58 @@
 #' @noRd
 NULL
 
+# ---- decoded-image cache ---------------------------------------------------
+
+.tl_cache <- new.env(parent = emptyenv())
+.tl_cache$store <- new.env(parent = emptyenv())
+.tl_cache$keys <- character(0)
+.tl_cache$pixels <- new.env(parent = emptyenv())
+.tl_cache$pixel_keys <- character(0)
+
+tl_error <- function(message) {
+  structure(list(message = message), class = "tl_error")
+}
+
+is_tl_error <- function(x) inherits(x, "tl_error")
+
+tl_cache_enabled <- function() {
+  isTRUE(getOption("tidylens.cache", TRUE))
+}
+
+tl_cache_max <- function() {
+  n <- suppressWarnings(as.integer(getOption("tidylens.cache_size", 256L)))
+  if (is.na(n) || n < 1L) 256L else n
+}
+
+tl_cache_key <- function(path, downsample) {
+  info <- file.info(path)
+  paste(normalizePath(path, mustWork = FALSE),
+        info$mtime, info$size, ds_key(downsample), sep = "|")
+}
+
+ds_key <- function(downsample) {
+  if (is.null(downsample) || !is.numeric(downsample) || downsample <= 0) 0 else downsample
+}
+
+#' Clear the tidylens decoded-image cache
+#'
+#' Tidylens caches decoded and downsampled frames in memory so that chained
+#' `frame_extract_*()` calls do not re-read the same image files. The cache is
+#' bounded (default 256 images) and keyed by path, modification time, size, and
+#' downsample size, so edited files are re-read automatically. Call this
+#' function to free memory immediately; setting
+#' `options(tidylens.cache = FALSE)` disables the cache entirely.
+#'
+#' @return `TRUE`, invisibly.
+#' @export
+clear_tidylens_cache <- function() {
+  rm(list = ls(.tl_cache$store, all.names = TRUE), envir = .tl_cache$store)
+  rm(list = ls(.tl_cache$pixels, all.names = TRUE), envir = .tl_cache$pixels)
+  .tl_cache$keys <- character(0)
+  .tl_cache$pixel_keys <- character(0)
+  invisible(TRUE)
+}
+
 #' Downsample an image for analysis
 #'
 #' @param img A magick image object.
@@ -16,18 +68,106 @@ NULL
 #' @noRd
 downsample_image <- function(img, max_side = 200) {
   info <- magick::image_info(img)
-  current_max <- max(info$width, info$height)
-
-  if (current_max <= max_side) {
+  if (max(info$width, info$height) <= max_side) {
     return(img)
   }
+  # "200x200>" scales to fit inside the box preserving aspect ratio and only
+  # shrinks. One ImageMagick call instead of image_info + resize arithmetic.
+  magick::image_resize(img, sprintf("%dx%d>", max_side, max_side))
+}
 
-  # Calculate new dimensions preserving aspect ratio
-  scale <- max_side / current_max
-  new_width <- round(info$width * scale)
-  new_height <- round(info$height * scale)
+#' Read and optionally downsample an image, with caching
+#'
+#' @keywords internal
+#' @noRd
+read_frame_image <- function(path, downsample = NULL) {
+  img <- magick::image_read(path)
+  if (!is.null(downsample) && is.numeric(downsample) && downsample > 0) {
+    img <- downsample_image(img, downsample)
+  }
+  img
+}
 
-  magick::image_resize(img, paste0(new_width, "x", new_height))
+cached_frame_image <- function(path, downsample = NULL) {
+  read_it <- function() {
+    img <- read_frame_image(path, downsample)
+    attr(img, "tl_key") <- tl_cache_key(path, downsample)
+    attr(img, "tl_downsample") <- ds_key(downsample)
+    img
+  }
+  if (!tl_cache_enabled()) {
+    return(read_it())
+  }
+  key <- tl_cache_key(path, downsample)
+  if (exists(key, envir = .tl_cache$store, inherits = FALSE)) {
+    return(get(key, envir = .tl_cache$store, inherits = FALSE))
+  }
+  img <- read_it()
+  assign(key, img, envir = .tl_cache$store)
+  keys <- c(.tl_cache$keys, key)
+  max_n <- tl_cache_max()
+  if (length(keys) > max_n) {
+    drop <- keys[seq_len(length(keys) - max_n)]
+    rm(list = drop, envir = .tl_cache$store)
+    keys <- keys[-seq_len(length(drop))]
+  }
+  .tl_cache$keys <- keys
+  img
+}
+
+pixel_cache_get <- function(mode, img) {
+  key <- attr(img, "tl_key", exact = TRUE)
+  if (is.null(key) || !tl_cache_enabled()) return(NULL)
+  pkey <- paste0(mode, "|", key)
+  if (exists(pkey, envir = .tl_cache$pixels, inherits = FALSE)) {
+    return(get(pkey, envir = .tl_cache$pixels, inherits = FALSE))
+  }
+  NULL
+}
+
+pixel_cache_set <- function(mode, img, value) {
+  key <- attr(img, "tl_key", exact = TRUE)
+  if (is.null(key) || !tl_cache_enabled()) return(invisible(value))
+  pkey <- paste0(mode, "|", key)
+  assign(pkey, value, envir = .tl_cache$pixels)
+  keys <- c(.tl_cache$pixel_keys, pkey)
+  max_n <- tl_cache_max()
+  if (length(keys) > max_n) {
+    drop <- keys[seq_len(length(keys) - max_n)]
+    rm(list = drop, envir = .tl_cache$pixels)
+    keys <- keys[-seq_len(length(drop))]
+  }
+  .tl_cache$pixel_keys <- keys
+  invisible(value)
+}
+
+# ---- pixel access helpers --------------------------------------------------
+
+#' RGB pixel array (integer 0-255, H x W x 3)
+#' @keywords internal
+#' @noRd
+rgb_array <- function(img) {
+  cached <- pixel_cache_get("rgb", img)
+  if (!is.null(cached)) return(cached)
+  arr <- as.integer(magick::image_data(img, channels = "rgb"))
+  # Cache RGB pixel arrays for the analysis resolutions used by feature
+  # chains; large 400px arrays are left uncached to bound memory use.
+  ds <- attr(img, "tl_downsample", exact = TRUE)
+  if (!is.null(ds) && ds <= 300) pixel_cache_set("rgb", img, arr)
+  arr
+}
+
+#' Grayscale pixel matrix (integer 0-255, H x W)
+#' @keywords internal
+#' @noRd
+gray_matrix <- function(img) {
+  cached <- pixel_cache_get("gray", img)
+  if (!is.null(cached)) return(cached)
+  gray <- magick::image_convert(img, colorspace = "gray")
+  data <- as.integer(magick::image_data(gray))
+  if (length(dim(data)) == 3) data <- data[, , 1]
+  pixel_cache_set("gray", img, data)
+  data
 }
 
 #' Gradient components of a grayscale matrix
@@ -73,43 +213,86 @@ grad_mag <- function(mat) {
   gm
 }
 
+# ---- image mapping ---------------------------------------------------------
+
+resolve_cores <- function(cores = NULL, n = 1L) {
+  if (is.null(cores)) cores <- getOption("tidylens.cores", NULL)
+  if (is.null(cores)) {
+    if (.Platform$OS.type == "unix" && n >= 8L) {
+      dc <- tryCatch(parallel::detectCores(logical = TRUE), error = function(e) 1L)
+      cores <- min(4L, max(1L, as.integer(dc) - 1L))
+    } else {
+      cores <- 1L
+    }
+  }
+  cores <- suppressWarnings(as.integer(cores))
+  if (length(cores) != 1L || is.na(cores) || cores < 1L) cores <- 1L
+  cores
+}
+
 #' Apply a function over images with progress
 #'
+#' Decoded images are pulled through the session cache so chained feature
+#' calls read each file once. When more than one core is available (option
+#' `tidylens.cores`, or automatically for 8+ frames on Unix) frames are
+#' processed in parallel with forked workers.
+#'
 #' @param tl_frames A tl_frames tibble.
-#' @param fn Function to apply to each image path.
+#' @param fn Function to apply to each image.
 #' @param downsample Optional downsampling.
 #' @param msg Progress bar message.
+#' @param cores Number of worker processes. `NULL` uses
+#'   `getOption("tidylens.cores")` or a conservative automatic default.
 #'
 #' @return List of results.
 #'
 #' @keywords internal
 #' @noRd
-map_images <- function(tl_frames, fn, downsample = NULL, msg = "Processing images") {
+map_images <- function(tl_frames, fn, downsample = NULL, msg = "Processing images",
+                       cores = NULL) {
   validate_tl_frames(tl_frames)
 
   n <- nrow(tl_frames)
-  results <- vector("list", n)
+  if (n == 0L) return(list())
+  paths <- tl_frames$local_path
+  cores <- resolve_cores(cores, n)
+  if (n < 2L) cores <- 1L
 
-  cli::cli_progress_bar(msg, total = n)
-
+  # Load (or fetch from cache) sequentially so forked workers inherit the
+  # cached magick objects instead of every worker re-decoding the file.
+  imgs <- vector("list", n)
   for (i in seq_len(n)) {
-    path <- tl_frames$local_path[i]
-
-    tryCatch({
-      img <- magick::image_read(path)
-      if (!is.null(downsample) && downsample > 0) {
-        img <- downsample_image(img, downsample)
-      }
-      results[[i]] <- fn(img)
-    }, error = function(e) {
-      cli::cli_warn("Error processing {basename(path)}: {e$message}")
-      results[[i]] <<- NULL
-    })
-
-    cli::cli_progress_update()
+    imgs[[i]] <- tryCatch(
+      cached_frame_image(paths[i], downsample),
+      error = function(e) tl_error(conditionMessage(e))
+    )
   }
 
-  cli::cli_progress_done()
+  run_one <- function(i) {
+    img <- imgs[[i]]
+    if (is_tl_error(img)) return(img)
+    tryCatch(fn(img), error = function(e) tl_error(conditionMessage(e)))
+  }
+
+  if (cores > 1L && .Platform$OS.type == "unix") {
+    results <- parallel::mclapply(seq_len(n), run_one, mc.cores = cores)
+  } else {
+    results <- vector("list", n)
+    cli::cli_progress_bar(msg, total = n)
+    for (i in seq_len(n)) {
+      results[[i]] <- run_one(i)
+      cli::cli_progress_update()
+    }
+    cli::cli_progress_done()
+  }
+
+  for (i in seq_len(n)) {
+    if (is_tl_error(results[[i]])) {
+      cli::cli_warn("Error processing {basename(paths[i])}: {results[[i]]$message}")
+      results[[i]] <- NULL
+    }
+  }
+
   results
 }
 

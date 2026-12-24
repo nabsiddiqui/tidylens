@@ -42,20 +42,13 @@ Skewness interpretation:
 \item Zero: symmetric distribution.
 }
 }
-\examples{
-\dontrun{
-frames <- video_extract_frames_by_seconds("film.mp4", every = 5) |>
-  frame_extract_color_moments()
-# Check if image leans warm (high r, low b)
-images$cm_r_mean > images$cm_b_mean
-}
-}
 \references{
 Stricker, M. & Orengo, M. (1995). Similarity of Color Images.
 SPIE Storage and Retrieval for Image and Video Databases III.
 }
 \seealso{
 Other color: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_brightness}()},
 \code{\link{frame_extract_color_mean}()},
 \code{\link{frame_extract_color_median}()},

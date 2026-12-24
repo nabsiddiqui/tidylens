@@ -10,6 +10,17 @@
 #' @noRd
 NULL
 
+# Separable box-filter mean over an already reflection-padded matrix.
+# `padded` has (nr + 2*pad) rows and (nc + 2*pad) cols; output[i, j] is the
+# mean of the sz x sz window padded[i:(i + sz - 1), j:(j + sz - 1)].
+box_mean_padded <- function(padded, nr, nc, sz) {
+  cs <- rbind(0, apply(padded, 2, cumsum))
+  vs <- cs[(seq_len(nr) + sz), , drop = FALSE] - cs[seq_len(nr), , drop = FALSE]
+  cs2 <- cbind(0, t(apply(vs, 1, cumsum)))
+  hs <- cs2[, (seq_len(nc) + sz), drop = FALSE] - cs2[, seq_len(nc), drop = FALSE]
+  hs / (sz * sz)
+}
+
 #' Spectral residual saliency map
 #'
 #' Computes a saliency map via the spectral residual method of Hou & Zhang
@@ -49,23 +60,17 @@ spectral_residual_saliency <- function(gray_mat) {
   log_amp <- log(Mod(F_mat) + 1e-8)
   phase <- Arg(F_mat)
 
-  # Box-filter averaging via direct convolution with reflection padding
+  # Box-filter averaging via reflection padding + separable sliding sums.
   k <- min(3L, floor(min(nr, nc) / 8))
   if (k < 1L) k <- 1L
   sz <- 2 * k + 1L
   pad <- k
-  # Reflect-pad to avoid wraparound artifacts
   rp <- c((nr - pad + 1L):1L, seq_len(nr), nr:(nr - pad + 1L))
   rp[rp < 1] <- 1; rp[rp > nr] <- nr
   cp <- c((nc - pad + 1L):1L, seq_len(nc), nc:(nc - pad + 1L))
   cp[cp < 1] <- 1; cp[cp > nc] <- nc
   padded <- gray_mat[rp, cp, drop = FALSE]
-  avg <- matrix(0, nr, nc)
-  for (i in seq_len(nr)) {
-    for (j in seq_len(nc)) {
-      avg[i, j] <- mean(padded[i:(i + 2 * pad), j:(j + 2 * pad)])
-    }
-  }
+  avg <- box_mean_padded(padded, nr, nc, sz)
 
   spectral_residual <- log_amp - avg
   S <- Re(stats::fft(spectral_residual * exp(1i * phase), inverse = TRUE))
@@ -75,12 +80,14 @@ spectral_residual_saliency <- function(gray_mat) {
   threshold <- mean(S) + stats::sd(S)
   salient <- S > threshold
   coverage <- mean(salient)
-  if (coverage > 1e-8) {
-    total_salience <- sum(S)
-    centroid_y <- sum(row(S) * S) / total_salience / nr
-    centroid_x <- sum(col(S) * S) / total_salience / nc
-    rows <- row(salient)[salient]
-    cols <- col(salient)[salient]
+  total_salience <- sum(S)
+  if (coverage > 1e-8 && total_salience > 0) {
+    row_mass <- rowSums(S)
+    col_mass <- colSums(S)
+    centroid_y <- sum(seq_len(nr) * row_mass) / total_salience / nr
+    centroid_x <- sum(seq_len(nc) * col_mass) / total_salience / nc
+    idx <- which(salient, arr.ind = TRUE)
+    rows <- idx[, 1]; cols <- idx[, 2]
     bbox_height <- (max(rows) - min(rows) + 1L) / nr
     bbox_width <- (max(cols) - min(cols) + 1L) / nc
     bbox_area <- bbox_width * bbox_height
@@ -116,17 +123,15 @@ face_coverage_ratio <- function(img, info) {
     # Downsample to ~300px for face detection speed
     max_side <- 300L
     if (max(info$height, info$width) > max_side) {
-      img <- magick::image_resize(img, paste0(max_side, "x"))
+      img <- magick::image_resize(img, sprintf("%dx%d>", max_side, max_side))
       info <- magick::image_info(img)
     }
-    # image.libfacedetection can take a magick image directly
     faces <- image.libfacedetection::image_detect_faces(img)
     if (nrow(faces$detections) > 0) {
       frame_area <- info$width * info$height
       areas <- faces$detections$width * faces$detections$height
       max_idx <- which.max(areas)
       face_cov <- areas[max_idx] / frame_area
-      # Vertical center of the largest face (0=top, 1=bottom)
       face_y <- (faces$detections$y[max_idx] + faces$detections$height[max_idx] / 2) / info$height
       c(face_coverage = face_cov,
         n_faces = nrow(faces$detections),
@@ -155,8 +160,9 @@ geometric_features <- function(img) {
   # features don't need full resolution.
   max_side <- 128L
   if (max(h, w) > max_side) {
-    img <- magick::image_resize(img, paste0(max_side, "x"))
+    img <- magick::image_resize(img, sprintf("%dx%d>", max_side, max_side))
     info <- magick::image_info(img)
+    w <- info$width; h <- info$height
   }
 
   gray_img <- magick::image_convert(img, colorspace = "gray")
@@ -176,19 +182,21 @@ geometric_features <- function(img) {
   sal <- spectral_residual_saliency(mat)
   sal_map <- sal$map
   sal_nr <- nrow(sal_map)
-  upper_half <- sal$map[1:(sal_nr %/% 2), ]
-  upper_mass_ratio <- sum(upper_half) / (sum(sal$map) + 1e-8)
+  upper_half <- sal_map[1:(sal_nr %/% 2), , drop = FALSE]
+  upper_mass_ratio <- sum(upper_half) / (sum(sal_map) + 1e-8)
 
   gx <- abs(mat[, -1, drop = FALSE] - mat[, -nc, drop = FALSE])
   gy <- abs(mat[-1, , drop = FALSE] - mat[-nr, , drop = FALSE])
   min_r <- min(nrow(gx), nrow(gy)); min_c <- min(ncol(gx), ncol(gy))
-  edge_mag <- gx[seq_len(min_r), seq_len(min_c)] + gy[seq_len(min_r), seq_len(min_c)]
+  edge_mag <- gx[seq_len(min_r), seq_len(min_c), drop = FALSE] +
+    gy[seq_len(min_r), seq_len(min_c), drop = FALSE]
   cr1 <- max(1L, round(min_r * 0.25)); cr2 <- min(min_r, round(min_r * 0.75))
   cc1 <- max(1L, round(min_c * 0.25)); cc2 <- min(min_c, round(min_c * 0.75))
-  center_energy <- mean(edge_mag[cr1:cr2, cc1:cc2])
-  n_periph <- length(edge_mag) - length(edge_mag[cr1:cr2, cc1:cc2])
+  center_block <- edge_mag[cr1:cr2, cc1:cc2, drop = FALSE]
+  center_energy <- mean(center_block)
+  n_periph <- length(edge_mag) - length(center_block)
   periph_energy <- if (n_periph > 0)
-    (sum(edge_mag) - sum(edge_mag[cr1:cr2, cc1:cc2])) / n_periph else center_energy
+    (sum(edge_mag) - sum(center_block)) / n_periph else center_energy
   center_periphery_ratio <- if (periph_energy > 1e-8) center_energy / periph_energy else 1
 
   lap <- mat[2:(nr - 1), 2:(nc - 1)] * (-4) +
@@ -209,7 +217,7 @@ geometric_features <- function(img) {
       block_vars[k] <- stats::var(as.vector(mat[ri, ci])); k <- k + 1L
     }
     spatial_detail <- mean(block_vars, na.rm = TRUE)
-    bv_mean <- mean(block_vars, na.rm = TRUE)
+    bv_mean <- spatial_detail
     spatial_cv <- if (bv_mean > 1e-8) stats::sd(block_vars, na.rm = TRUE) / bv_mean else 1
   } else {
     spatial_detail <- stats::var(as.vector(mat)); spatial_cv <- 1
@@ -242,7 +250,7 @@ geometric_features <- function(img) {
 #' @noRd
 color_entropy <- function(img) {
   tryCatch({
-    rgb_data <- as.integer(magick::image_data(img, channels = "rgb"))
+    rgb_data <- rgb_array(img)
     r_hist <- tabulate(as.integer(rgb_data[, , 1] / 255 * 15) + 1L, nbins = 16L)
     g_hist <- tabulate(as.integer(rgb_data[, , 2] / 255 * 15) + 1L, nbins = 16L)
     b_hist <- tabulate(as.integer(rgb_data[, , 3] / 255 * 15) + 1L, nbins = 16L)

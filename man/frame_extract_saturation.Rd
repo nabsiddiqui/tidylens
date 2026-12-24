@@ -24,6 +24,7 @@ Compute overall image saturation in HSV color space.
 }
 \seealso{
 Other color: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_brightness}()},
 \code{\link{frame_extract_color_mean}()},
 \code{\link{frame_extract_color_median}()},

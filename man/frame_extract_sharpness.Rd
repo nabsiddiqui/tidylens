@@ -2,7 +2,7 @@
 % Please edit documentation in R/texture.R
 \name{frame_extract_sharpness}
 \alias{frame_extract_sharpness}
-\title{Extract sharpness (variance-of-Laplacian)}
+\title{Extract sharpness (variance of Laplacian)}
 \usage{
 frame_extract_sharpness(tl_frames, downsample = 200)
 }
@@ -14,15 +14,15 @@ frame_extract_sharpness(tl_frames, downsample = 200)
 \value{
 The input tibble with added column:
 \itemize{
-\item \code{sharpness}: Variance of the gradient magnitude. 0 for a constant
-image; higher = sharper. Scale depends on resolution and downsample.
+\item \code{sharpness}: Variance of the 4-neighbour Laplacian response. 0 for a
+constant image; higher = sharper. Scale depends on resolution and
+downsample.
 }
 }
 \description{
 Estimate focus / sharpness with the variance-of-Laplacian measure, a
 standard classical focus measure. A soft-focus or blurred frame scores
-low; a crisp, detail-rich frame scores high. Reuses the package gradient
-infrastructure (\code{grad_mag()}).
+low; a crisp, detail-rich frame scores high.
 }
 \details{
 \subsection{What it tells you (ELI5)}{
@@ -38,7 +38,8 @@ Diatom autofocusing in brightfield microscopy: a comparative study.
 \emph{IEEE ICIP}, 2000.
 }
 \seealso{
-Other texture:
+Other texture: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_contrast}()},
 \code{\link{frame_extract_glcm}()},
 \code{\link{frame_extract_lbp_histogram}()}

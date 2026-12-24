@@ -30,6 +30,10 @@ Tidylens functions return tibbles. The main object is a `tl_frames` tibble: one 
 | `shot_scale` | character | `Close`, `Medium`, or `Long` |
 | `shot_scale_confidence` | numeric | Random Forest confidence |
 
+## All Features
+
+`frame_extract_all()` adds every scalar feature column from the functions below in one pass, with matching column names and values.
+
 ## Color And Composition Columns
 
 Examples include `brightness`, `brightness_std`, `colourfulness`, `warmth`, `tint`, `dominant_color_hex`, `hue_entropy`, `simplicity`, `symmetry_horizontal`, `symmetry_vertical`, `balance`, `rule_of_thirds`, `visual_complexity`, and `center_bias`.

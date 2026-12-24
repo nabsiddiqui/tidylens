@@ -23,6 +23,7 @@ Compute per-image mean color in RGB color space.
 }
 \seealso{
 Other color: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_brightness}()},
 \code{\link{frame_extract_color_median}()},
 \code{\link{frame_extract_color_mode}()},

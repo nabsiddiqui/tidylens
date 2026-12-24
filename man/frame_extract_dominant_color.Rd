@@ -20,10 +20,12 @@ The input tibble with added columns:
 }
 }
 \description{
-Find the most common color in an image using k-means clustering.
+Find the average (single-cluster dominant) color in an image. A one-cluster
+k-means solution equals the per-channel mean, which is used here directly.
 }
 \seealso{
 Other color: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_brightness}()},
 \code{\link{frame_extract_color_mean}()},
 \code{\link{frame_extract_color_median}()},

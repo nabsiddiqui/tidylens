@@ -25,6 +25,7 @@ Compute processing fluency metrics based on imagefluency package methodology.
 }
 \seealso{
 Other fluency: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_center_bias}()},
 \code{\link{frame_extract_rule_of_thirds}()},
 \code{\link{frame_extract_visual_complexity}()}

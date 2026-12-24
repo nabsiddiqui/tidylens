@@ -40,7 +40,8 @@ high.
 Michelson, A. A. (1927). \emph{Studies in Optics.} University of Chicago Press.
 }
 \seealso{
-Other texture:
+Other texture: 
+\code{\link{frame_extract_all}()},
 \code{\link{frame_extract_glcm}()},
 \code{\link{frame_extract_lbp_histogram}()},
 \code{\link{frame_extract_sharpness}()}

@@ -24,62 +24,46 @@ NULL
 #' @export
 frame_detect_faces <- function(tl_frames, min_size = 20) {
   validate_tl_frames(tl_frames)
-  
+
   if (!requireNamespace("image.libfacedetection", quietly = TRUE)) {
     cli::cli_abort("Package {.pkg image.libfacedetection} is required. Install with: install.packages('image.libfacedetection', repos = 'https://bnosac.r-universe.dev')")
   }
-  
-  n <- nrow(tl_frames)
-  n_faces <- integer(n)
-  faces <- vector("list", n)
-  face_area_prop <- numeric(n)
-  
-  cli::cli_progress_bar("Detecting faces", total = n)
-  
-  for (i in seq_len(n)) {
-    path <- tl_frames$local_path[i]
-    img_width <- tl_frames$width[i]
-    img_height <- tl_frames$height[i]
-    
-    tryCatch({
-      img <- magick::image_read(path)
 
-      # Detect faces (image.libfacedetection accepts a magick image directly)
-      result <- image.libfacedetection::image_detect_faces(img)
-      
-      if (nrow(result$detections) > 0) {
-        # Filter by minimum size
-        dets <- result$detections
-        dets <- dets[dets$width >= min_size & dets$height >= min_size, ]
-        
-        n_faces[i] <- nrow(dets)
-        faces[[i]] <- dets
-        
-        # Calculate face area proportion
-        face_areas <- dets$width * dets$height
-        total_face_area <- sum(face_areas)
-        img_area <- img_width * img_height
-        face_area_prop[i] <- total_face_area / img_area
-      } else {
-        n_faces[i] <- 0
-        faces[[i]] <- data.frame()
-        face_area_prop[i] <- 0
-      }
-    }, error = function(e) {
-      cli::cli_warn("Face detection failed for {path}: {e$message}")
-      n_faces[i] <<- NA_integer_
-      faces[[i]] <<- data.frame()
-      face_area_prop[i] <<- NA_real_
-    })
-    
-    cli::cli_progress_update()
+  n <- nrow(tl_frames)
+  results <- map_images(tl_frames, function(img) {
+    info <- magick::image_info(img)
+    result <- image.libfacedetection::image_detect_faces(img)
+    dets <- result$detections
+    if (nrow(dets) > 0) {
+      dets <- dets[dets$width >= min_size & dets$height >= min_size, , drop = FALSE]
+    }
+    if (nrow(dets) > 0) {
+      img_area <- info$width[1] * info$height[1]
+      list(n_faces = as.integer(nrow(dets)),
+           faces = dets,
+           face_area_prop = sum(dets$width * dets$height) / img_area)
+    } else {
+      list(n_faces = 0L, faces = data.frame(), face_area_prop = 0)
+    }
+  }, msg = "Detecting faces")
+
+  n_faces <- rep(NA_integer_, n)
+  faces <- vector("list", n)
+  face_area_prop <- rep(NA_real_, n)
+  for (i in seq_len(n)) {
+    r <- results[[i]]
+    if (is.null(r)) {
+      faces[[i]] <- data.frame()
+    } else {
+      n_faces[i] <- r$n_faces
+      faces[[i]] <- r$faces
+      face_area_prop[i] <- r$face_area_prop
+    }
   }
-  
-  cli::cli_progress_done()
-  
+
   tl_frames$n_faces <- n_faces
   tl_frames$faces <- faces
   tl_frames$face_area_prop <- face_area_prop
-  
+
   tl_frames
 }
