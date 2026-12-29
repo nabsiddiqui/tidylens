@@ -23,13 +23,6 @@ Tidylens functions return tibbles. The main object is a `tl_frames` tibble: one 
 | `start_time`, `end_time` | numeric | Shot start/end in seconds |
 | `duration` | numeric | Shot duration in seconds |
 
-`frame_classify_scale()` adds the shot-scale columns separately:
-
-| Column | Type | Meaning |
-|--------|------|---------|
-| `shot_scale` | character | `Close`, `Medium`, or `Long` |
-| `shot_scale_confidence` | numeric | Random Forest confidence |
-
 ## All Features
 
 `frame_extract_all()` adds every scalar feature column from the functions below in one pass, with matching column names and values.
@@ -45,13 +38,6 @@ Examples include `brightness`, `brightness_std`, `colourfulness`, `warmth`, `tin
 | `frame_extract_glcm()` | `glcm_contrast`, `glcm_homogeneity`, `glcm_energy`, `glcm_entropy`, `glcm_correlation` |
 | `frame_extract_sharpness()` | `sharpness` |
 | `frame_extract_contrast()` | `rms_contrast`, `michelson_contrast` |
-
-## Detection And Classification Columns
-
-| Function | Added columns |
-|----------|---------------|
-| `frame_detect_faces()` | `n_faces`, `faces`, `face_area_prop` |
-| `frame_classify_scale()` | `shot_scale`, `shot_scale_confidence` |
 
 ## Vector Representations
 

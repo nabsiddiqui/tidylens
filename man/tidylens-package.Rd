@@ -8,10 +8,9 @@
 \description{
 A tidy, pipeable toolkit for classical film-frame analysis. Tidylens turns
 video files into \code{tl_frames} tibbles, extracts inspectable visual features
-and vector representations, and detects shots and classifies shot scale.
-Everything runs locally, without cloud APIs or Python workflows. Features are
-formula-based except face detection, which uses a small pretrained CNN
-(libfacedetection) in \code{frame_detect_faces()} and \code{frame_classify_scale()}.
+and vector representations, and detects shots. Everything is formula-based
+and runs locally, without CNNs, trained models, cloud APIs, or Python
+workflows.
 }
 \seealso{
 Useful links:

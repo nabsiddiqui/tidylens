@@ -30,42 +30,6 @@ test_that("GLCM correlation matches the textbook definition", {
                stats::cor(c(a, b), c(b, a)), tolerance = 1e-10)
 })
 
-test_that("spectral residual saliency follows Hou & Zhang (2007)", {
-  set.seed(3)
-  nr <- 40; nc <- 64
-  g <- matrix(runif(nr * nc, 0, 0.1), nr, nc)
-  g[8:13, 45:52] <- 1
-  got <- tidylens:::spectral_residual_saliency(g)
-
-  # Independent version: explicit 2-D DFT matrices and looped 3x3 average.
-  dft <- function(n, sign) exp(sign * 2i * pi * outer(0:(n - 1), 0:(n - 1)) / n)
-  f <- dft(nr, -1) %*% g %*% dft(nc, -1)
-  l <- log(Mod(f) + 1e-8)
-  avg <- l
-  for (i in 1:nr) for (j in 1:nc) {
-    avg[i, j] <- mean(l[pmin(pmax((i - 1):(i + 1), 1), nr),
-                        pmin(pmax((j - 1):(j + 1), 1), nc)])
-  }
-  s <- Mod(dft(nr, 1) %*% exp(l - avg + 1i * Arg(f)) %*% dft(nc, 1))^2
-  blur <- s
-  for (i in 1:nr) for (j in 1:nc) {
-    w <- outer(dnorm(1:nr, i, 2.5), dnorm(1:nc, j, 2.5))
-    blur[i, j] <- sum(w * s) / sum(w)
-  }
-  expected <- (blur - min(blur)) / diff(range(blur))
-  expect_equal(got$map, expected, tolerance = 1e-6)
-
-  # The bright patch is the salient thing, in the upper right.
-  top <- which(got$map == max(got$map), arr.ind = TRUE)
-  expect_true(top[1] %in% 5:16 && top[2] %in% 42:55)
-})
-
-test_that("flat frames have no saliency", {
-  out <- tidylens:::spectral_residual_saliency(matrix(0.5, 36, 64))
-  expect_equal(out$coverage, 0)
-  expect_equal(out$centroid_x, 0.5)
-})
-
 test_that("dominant color is the most common color, not the average", {
   rgb <- array(0L, dim = c(10, 10, 3))
   rgb[, 1:7, 1] <- 200L               # 70% red

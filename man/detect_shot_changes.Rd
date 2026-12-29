@@ -17,7 +17,8 @@ detect_shot_changes(
 )
 }
 \arguments{
-\item{frames}{A tl_frames tibble.}
+\item{frames}{A tl_frames tibble. An unreadable frame is treated as a repeat
+of the frame before it.}
 
 \item{method}{Shot-detection method: \code{"adaptive"} (default), \code{"content"},
 or \code{"histogram"} (original pre-1.x behaviour).}
@@ -52,10 +53,8 @@ A tibble with detected shot boundaries:
 }
 }
 \description{
-Detects shot boundaries (cuts) by measuring color histogram differences
-between consecutive frames. Uses a simple but effective algorithm:
-computes normalized color histograms for each frame and measures the
-chi-squared distance between consecutive frames.
+Detects shot boundaries (cuts) by measuring how much the picture changes
+between consecutive frames. See Details for the three available measures.
 }
 \details{
 Three methods are supported, selected via \code{method}:
@@ -88,6 +87,7 @@ Lienhart, R. (2001). Reliable Transition Detection in Videos.
 }
 \seealso{
 Other video: 
+\code{\link{install_ffmpeg}()},
 \code{\link{video_download}()},
 \code{\link{video_extract_frames_by_seconds}()},
 \code{\link{video_extract_frames_evenly}()},

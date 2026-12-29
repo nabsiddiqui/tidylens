@@ -11,15 +11,16 @@ vignette: >
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
 ```
 
-Tidylens is a classical, local-first toolkit for film-frame analysis in R. It converts video files into tidy `tl_frames` tibbles, adds inspectable visual features, and detects shots and shot scales.
+Tidylens is a classical, local-first toolkit for film-frame analysis in R. It converts video files into tidy `tl_frames` tibbles, adds inspectable visual features, and detects shots.
 
-The v3.x API is intentionally narrow: no cloud APIs and no opaque model services. Features are formula-based, except that face detection (used by `frame_detect_faces()` and `frame_classify_scale()`) relies on libfacedetection, a small pretrained CNN that runs locally.
+The API is intentionally narrow: formula-based features only, with no CNNs, no trained models, and no cloud APIs.
 
 ## Install
 
 ```{r}
 devtools::install_github("nabsiddiqui/tidylens")
 install.packages("av")
+tidylens::install_ffmpeg()  # once; makes reading video much faster
 ```
 
 ## Extract Frames
@@ -46,11 +47,7 @@ keyframes <- video_extract_keyframes("movie.mp4")
 shots <- video_extract_shots("movie.mp4")
 ```
 
-Shot rows include `start_time`, `end_time`, and `duration`. To classify shot scale, pipe the result into `frame_classify_scale()`:
-
-```{r}
-shots <- shots |> frame_classify_scale()
-```
+Shot rows include `start_time`, `end_time`, and `duration`.
 
 ## Add Visual Features
 
@@ -71,15 +68,12 @@ Common feature families:
 | Color | `frame_extract_brightness()`, `frame_extract_colourfulness()`, `frame_extract_warmth()` |
 | Composition | `frame_extract_fluency_metrics()`, `frame_extract_rule_of_thirds()`, `frame_extract_center_bias()` |
 | Texture | `frame_extract_glcm()`, `frame_extract_sharpness()`, `frame_extract_contrast()` |
-| Detection | `frame_detect_faces()` |
-| Classification | `frame_classify_scale()` |
 | Vector representations | `frame_extract_color_histogram()`, `frame_extract_lbp_histogram()` |
 
 ## Complete Pipeline
 
 ```{r}
 shots <- video_extract_shots("movie.mp4") |>
-  frame_classify_scale() |>
   frame_extract_colourfulness() |>
   frame_extract_warmth() |>
   frame_extract_fluency_metrics()
@@ -91,5 +85,5 @@ shots <- video_extract_shots("movie.mp4") |>
 |--------|-----------|
 | Video | `video_download()`, `video_get_info()` |
 | Video extraction | `video_extract_frames_by_seconds()`, `video_extract_frames_evenly()`, `video_extract_keyframes()`, `video_extract_shots()` |
-| Frame features | `frame_extract_*()`, `frame_detect_faces()`, `frame_classify_scale()` |
+| Frame features | `frame_extract_*()` |
 | Utilities | `is_tl_frames()` |

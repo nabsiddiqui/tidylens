@@ -6,36 +6,35 @@
 #' @keywords internal
 NULL
 
-# ---- internal matrix-level computations ------------------------------------
-# These take pixel arrays (rgb: H x W x 3 integer 0-255, gray: H x W integer
-# 0-255) so that exported wrappers and frame_extract_all() share the same math
-# without re-decoding or re-converting the image.
+# ---- internal computations -------------------------------------------------
+# Each takes pixel views (see `as_px()`) or a plain 0-255 pixel array, so the
+# exported wrappers and frame_extract_all() share the same math.
 
-compute_brightness <- function(gray, method = "mean") {
-  vals <- as.numeric(gray) / 255.0
-  b <- if (method == "median") stats::median(vals) else mean(vals)
-  list(brightness = b, brightness_std = stats::sd(vals))
+hex_color <- function(r, g, b) grDevices::rgb(r, g, b)
+
+compute_brightness <- function(px, method = "mean") {
+  px <- as_px(px)
+  b <- if (method == "median") hist_median(px$hist_gray) else hist_mean(px$hist_gray)
+  list(brightness = b / 255, brightness_std = hist_sd(px$hist_gray) / 255)
 }
 
-compute_color_mean <- function(rgb) {
-  mean_r <- mean(rgb[, , 1]) / 255.0
-  mean_g <- mean(rgb[, , 2]) / 255.0
-  mean_b <- mean(rgb[, , 3]) / 255.0
+compute_color_mean <- function(px) {
+  px <- as_px(px)
+  mean_r <- hist_mean(px$hist_r) / 255
+  mean_g <- hist_mean(px$hist_g) / 255
+  mean_b <- hist_mean(px$hist_b) / 255
   list(
     mean_r = mean_r,
     mean_g = mean_g,
     mean_b = mean_b,
-    mean_hex = grDevices::rgb(mean_r, mean_g, mean_b)
+    mean_hex = hex_color(mean_r, mean_g, mean_b)
   )
 }
 
-compute_saturation <- function(rgb) {
-  r <- rgb[, , 1] / 255.0
-  g <- rgb[, , 2] / 255.0
-  b <- rgb[, , 3] / 255.0
-  max_rgb <- pmax(r, g, b)
-  min_rgb <- pmin(r, g, b)
-  sat <- ifelse(max_rgb == 0, 0, (max_rgb - min_rgb) / max_rgb)
+compute_saturation <- function(px) {
+  px <- as_px(px)
+  sat <- px$delta / px$max_rgb
+  sat[px$max_rgb == 0L] <- 0
   list(
     saturation_mean = mean(sat),
     saturation_median = stats::median(sat),
@@ -43,23 +42,19 @@ compute_saturation <- function(rgb) {
   )
 }
 
-compute_colourfulness <- function(rgb) {
-  r <- as.numeric(rgb[, , 1])
-  g <- as.numeric(rgb[, , 2])
-  b <- as.numeric(rgb[, , 3])
-  rg <- r - g
-  yb <- 0.5 * (r + g) - b
-  sigma_rg <- stats::sd(rg)
-  sigma_yb <- stats::sd(yb)
-  mu_rg <- mean(rg)
-  mu_yb <- mean(yb)
-  list(colourfulness = sqrt(sigma_rg^2 + sigma_yb^2) + 0.3 * sqrt(mu_rg^2 + mu_yb^2))
+compute_colourfulness <- function(px) {
+  px <- as_px(px)
+  rg <- px$r - px$g
+  yb <- 0.5 * (px$r + px$g) - px$b
+  spread <- sqrt(stats::var(rg) + stats::var(yb))
+  list(colourfulness = spread + 0.3 * sqrt(mean(rg)^2 + mean(yb)^2))
 }
 
-compute_warmth <- function(rgb) {
-  mean_r <- mean(rgb[, , 1])
-  mean_g <- mean(rgb[, , 2])
-  mean_b <- mean(rgb[, , 3])
+compute_warmth <- function(px) {
+  px <- as_px(px)
+  mean_r <- hist_mean(px$hist_r)
+  mean_g <- hist_mean(px$hist_g)
+  mean_b <- hist_mean(px$hist_b)
   list(
     warmth = (mean_r - mean_b) / 255,
     tint = ((mean_r + mean_b) / 2 - mean_g) / 255
@@ -68,61 +63,57 @@ compute_warmth <- function(rgb) {
 
 # Group pixels into 8 x 8 x 8 RGB cells, take the fullest cell, and average the
 # pixels inside it.
-compute_dominant_color <- function(rgb) {
-  r <- rgb[, , 1]
-  g <- rgb[, , 2]
-  b <- rgb[, , 3]
-  cell <- r %/% 32L + 8L * (g %/% 32L) + 64L * (b %/% 32L) + 1L
+compute_dominant_color <- function(px) {
+  px <- as_px(px)
+  level <- 0:255 %/% 32L
+  cell <- level[px$r + 1L] + (8L * level)[px$g + 1L] + (64L * level)[px$b + 1L] + 1L
   counts <- tabulate(cell, nbins = 512L)
-  top <- cell == which.max(counts)
-  dominant_rgb <- c(mean(r[top]), mean(g[top]), mean(b[top]))
+  top <- which(cell == which.max(counts))
+  dominant_rgb <- c(mean(px$r[top]), mean(px$g[top]), mean(px$b[top]))
   list(
     dominant_color_r = as.integer(round(dominant_rgb[1])),
     dominant_color_g = as.integer(round(dominant_rgb[2])),
     dominant_color_b = as.integer(round(dominant_rgb[3])),
-    dominant_color_hex = grDevices::rgb(
+    dominant_color_hex = hex_color(
       dominant_rgb[1] / 255, dominant_rgb[2] / 255, dominant_rgb[3] / 255
     ),
-    dominant_color_proportion = max(counts) / length(cell)
+    dominant_color_proportion = max(counts) / px$n
   )
 }
 
-compute_color_variance <- function(rgb) {
-  r <- as.numeric(rgb[, , 1])
-  g <- as.numeric(rgb[, , 2])
-  b <- as.numeric(rgb[, , 3])
+compute_color_variance <- function(px) {
+  px <- as_px(px)
+  hists <- list(px$hist_r, px$hist_g, px$hist_b)
+  ranges <- vapply(hists, function(h) diff(hist_range(h)), numeric(1))
   list(
-    color_variance = (stats::var(r) + stats::var(g) + stats::var(b)) / 3,
-    color_range_r = max(r) - min(r),
-    color_range_g = max(g) - min(g),
-    color_range_b = max(b) - min(b)
+    color_variance = mean(vapply(hists, hist_sd, numeric(1))^2),
+    color_range_r = ranges[1],
+    color_range_g = ranges[2],
+    color_range_b = ranges[3]
   )
 }
 
-compute_color_median <- function(rgb) {
-  med_r <- stats::median(rgb[, , 1]) / 255.0
-  med_g <- stats::median(rgb[, , 2]) / 255.0
-  med_b <- stats::median(rgb[, , 3]) / 255.0
+compute_color_median <- function(px) {
+  px <- as_px(px)
+  med_r <- hist_median(px$hist_r) / 255
+  med_g <- hist_median(px$hist_g) / 255
+  med_b <- hist_median(px$hist_b) / 255
   list(
     median_r = med_r,
     median_g = med_g,
     median_b = med_b,
-    median_hex = grDevices::rgb(med_r, med_g, med_b)
+    median_hex = hex_color(med_r, med_g, med_b)
   )
 }
 
-compute_color_mode <- function(rgb, n_bins = 32) {
-  r_vals <- as.vector(rgb[, , 1])
-  g_vals <- as.vector(rgb[, , 2])
-  b_vals <- as.vector(rgb[, , 3])
+compute_color_mode <- function(px, n_bins = 32) {
+  px <- as_px(px)
   bin_size <- 256 / n_bins
-  r_binned <- floor(r_vals / bin_size)
-  g_binned <- floor(g_vals / bin_size)
-  b_binned <- floor(b_vals / bin_size)
-  bin_id <- r_binned + g_binned * n_bins + b_binned * n_bins * n_bins
-  freq_table <- tabulate(bin_id + 1L)
+  level <- floor(0:255 / bin_size)
+  bin_id <- level[px$r + 1L] + (level * n_bins)[px$g + 1L] +
+    (level * n_bins * n_bins)[px$b + 1L]
+  freq_table <- tabulate(bin_id + 1)
   mode_idx <- which.max(freq_table)
-  mode_freq <- freq_table[mode_idx] / length(bin_id)
   mode_bin <- mode_idx - 1L
   mode_r <- (mode_bin %% n_bins + 0.5) * bin_size / 255
   mode_g <- (floor(mode_bin / n_bins) %% n_bins + 0.5) * bin_size / 255
@@ -131,25 +122,20 @@ compute_color_mode <- function(rgb, n_bins = 32) {
     mode_r = mode_r,
     mode_g = mode_g,
     mode_b = mode_b,
-    mode_hex = grDevices::rgb(mode_r, mode_g, mode_b),
-    mode_frequency = mode_freq
+    mode_hex = hex_color(mode_r, mode_g, mode_b),
+    mode_frequency = freq_table[mode_idx] / px$n
   )
 }
 
-compute_hue_histogram <- function(rgb, n_bins = 12) {
+compute_hue_histogram <- function(px, n_bins = 12) {
+  px <- as_px(px)
   hue_names <- c("red", "orange", "yellow", "chartreuse", "green", "spring",
                  "cyan", "azure", "blue", "violet", "magenta", "rose")
-  # Hue and saturation are scale-invariant, so use the 0-255 integers: values
-  # exactly on a cutoff or bin edge then don't drift by rounding error.
-  r_vals <- rgb[, , 1]
-  g_vals <- rgb[, , 2]
-  b_vals <- rgb[, , 3]
-  max_rgb <- pmax(r_vals, g_vals, b_vals)
-  delta <- max_rgb - pmin(r_vals, g_vals, b_vals)
-  sat <- ifelse(max_rgb == 0, 0, delta / max_rgb)
-  valid_mask <- sat > 0.1 & max_rgb > 0.1 * 255
+  # Saturation > 0.1 and value > 0.1, compared as integers so that pixels
+  # exactly on a cutoff don't drift by rounding error.
+  valid <- which(px$delta * 10L > px$max_rgb & px$max_rgb > 25L)
 
-  if (sum(valid_mask) < 10) {
+  if (length(valid) < 10) {
     return(list(
       dominant_hue = NA_real_,
       dominant_hue_name = "gray",
@@ -159,63 +145,51 @@ compute_hue_histogram <- function(rgb, n_bins = 12) {
     ))
   }
 
-  r_v <- r_vals[valid_mask]
-  g_v <- g_vals[valid_mask]
-  b_v <- b_vals[valid_mask]
-  max_v <- max_rgb[valid_mask]
-  delta_v <- delta[valid_mask]
-  hue <- numeric(length(r_v))
-  is_r_max <- max_v == r_v
-  is_g_max <- max_v == g_v
-  is_g_max <- is_g_max & !is_r_max
-  is_b_max <- !is_r_max & !is_g_max
-  hue[is_r_max] <- 60 * (g_v[is_r_max] - b_v[is_r_max]) / delta_v[is_r_max]
-  hue[is_g_max] <- 60 * (b_v[is_g_max] - r_v[is_g_max]) / delta_v[is_g_max] + 120
-  hue[is_b_max] <- 60 * (r_v[is_b_max] - g_v[is_b_max]) / delta_v[is_b_max] + 240
-  hue_degrees <- hue %% 360
+  hue <- hue_degrees(px$r[valid], px$g[valid], px$b[valid],
+                     px$max_rgb[valid], px$delta[valid])
   bin_width <- 360 / n_bins
-  hue_bins <- floor(hue_degrees / bin_width) + 1
-  hue_bins[hue_bins > n_bins] <- n_bins
-  hist_counts <- tabulate(hue_bins, nbins = n_bins)
+  hist_counts <- tabulate(pmin.int(floor(hue / bin_width) + 1, n_bins), nbins = n_bins)
   hist_probs <- hist_counts / sum(hist_counts)
   dominant_bin <- which.max(hist_counts)
   dominant_hue <- (dominant_bin - 0.5) * bin_width
-  dominant_prop <- hist_probs[dominant_bin]
   hue_name <- if (n_bins == 12) hue_names[dominant_bin] else paste0(round(dominant_hue), "deg")
   nonzero_probs <- hist_probs[hist_probs > 0]
   hue_entropy <- -sum(nonzero_probs * log2(nonzero_probs))
-  max_entropy <- log2(n_bins)
-  hue_concentration <- 1 - (hue_entropy / max_entropy)
   list(
     dominant_hue = dominant_hue,
     dominant_hue_name = hue_name,
-    dominant_hue_proportion = dominant_prop,
+    dominant_hue_proportion = hist_probs[dominant_bin],
     hue_entropy = hue_entropy,
-    hue_concentration = hue_concentration
+    hue_concentration = 1 - hue_entropy / log2(n_bins)
   )
 }
 
-calc_skewness <- function(x) {
-  n <- length(x)
-  m <- mean(x)
-  s <- stats::sd(x)
-  if (s == 0) return(0)
-  sum((x - m)^3) / ((n - 1) * s^3)
+# Hue in [0, 360) from integer channels. Gray pixels (delta 0) get hue 0.
+hue_degrees <- function(r, g, b, max_rgb, delta) {
+  is_r <- max_rgb == r
+  is_g <- !is_r & max_rgb == g
+  diff <- r - g
+  diff[is_r] <- (g - b)[is_r]
+  diff[is_g] <- (b - r)[is_g]
+  offset <- 240 - 240 * is_r - 120 * is_g
+  hue <- 60 * diff / pmax.int(delta, 1L) + offset
+  negative <- which(hue < 0)
+  hue[negative] <- hue[negative] + 360
+  hue
 }
 
-compute_color_moments <- function(rgb) {
-  c1 <- as.numeric(rgb[, , 1]) / 255.0
-  c2 <- as.numeric(rgb[, , 2]) / 255.0
-  c3 <- as.numeric(rgb[, , 3]) / 255.0
-  stats::setNames(list(
-    mean(c1), stats::sd(c1), calc_skewness(c1),
-    mean(c2), stats::sd(c2), calc_skewness(c2),
-    mean(c3), stats::sd(c3), calc_skewness(c3)
-  ), c(
-    paste0("cm_", c("r"), "_", c("mean", "std", "skew")),
-    paste0("cm_", c("g"), "_", c("mean", "std", "skew")),
-    paste0("cm_", c("b"), "_", c("mean", "std", "skew"))
-  ))
+compute_color_moments <- function(px) {
+  px <- as_px(px)
+  moments <- function(h) {
+    m <- hist_mean(h)
+    s <- hist_sd(h)
+    skew <- if (s == 0) 0 else sum(h * (0:255 - m)^3) / ((sum(h) - 1) * s^3)
+    c(m / 255, s / 255, skew)
+  }
+  stats::setNames(
+    as.list(c(moments(px$hist_r), moments(px$hist_g), moments(px$hist_b))),
+    paste0("cm_", rep(c("r", "g", "b"), each = 3), "_", c("mean", "std", "skew"))
+  )
 }
 
 # ---- exported feature extractors ------------------------------------------
@@ -241,11 +215,8 @@ compute_color_moments <- function(rgb) {
 #'   frame_extract_brightness()
 #' }
 frame_extract_brightness <- function(tl_frames, downsample = 200, method = "mean") {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_brightness(gray_matrix(img), method = method)
-  }, downsample = downsample, msg = "Extracting brightness")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, function(px) compute_brightness(px, method = method),
+               downsample, "Extracting brightness")
 }
 
 #' Extract mean color from images
@@ -263,11 +234,7 @@ frame_extract_brightness <- function(tl_frames, downsample = 200, method = "mean
 #' @family color
 #' @export
 frame_extract_color_mean <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_color_mean(rgb_array(img))
-  }, downsample = downsample, msg = "Extracting mean color")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_color_mean, downsample, "Extracting mean color")
 }
 
 #' Extract saturation from images
@@ -287,11 +254,7 @@ frame_extract_color_mean <- function(tl_frames, downsample = 200) {
 #' @family color
 #' @export
 frame_extract_saturation <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_saturation(rgb_array(img))
-  }, downsample = downsample, msg = "Extracting saturation")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_saturation, downsample, "Extracting saturation")
 }
 
 #' Compute colourfulness (M3 metric)
@@ -310,11 +273,7 @@ frame_extract_saturation <- function(tl_frames, downsample = 200) {
 #' @family color
 #' @export
 frame_extract_colourfulness <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_colourfulness(rgb_array(img))
-  }, downsample = downsample, msg = "Computing colourfulness")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_colourfulness, downsample, "Computing colourfulness")
 }
 
 #' Extract color warmth/coolness
@@ -333,11 +292,7 @@ frame_extract_colourfulness <- function(tl_frames, downsample = 200) {
 #'
 #' @export
 frame_extract_warmth <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_warmth(rgb_array(img))
-  }, downsample = downsample, msg = "Extracting warmth")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_warmth, downsample, "Extracting warmth")
 }
 
 #' Extract dominant color
@@ -358,11 +313,7 @@ frame_extract_warmth <- function(tl_frames, downsample = 200) {
 #' @family color
 #' @export
 frame_extract_dominant_color <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_dominant_color(rgb_array(img))
-  }, downsample = downsample, msg = "Extracting dominant color")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_dominant_color, downsample, "Extracting dominant color")
 }
 
 #' Extract color variance
@@ -379,11 +330,7 @@ frame_extract_dominant_color <- function(tl_frames, downsample = 200) {
 #' @family color
 #' @export
 frame_extract_color_variance <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_color_variance(rgb_array(img))
-  }, downsample = downsample, msg = "Extracting color variance")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_color_variance, downsample, "Extracting color variance")
 }
 
 #' Extract median color
@@ -400,11 +347,7 @@ frame_extract_color_variance <- function(tl_frames, downsample = 200) {
 #' @family color
 #' @export
 frame_extract_color_median <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_color_median(rgb_array(img))
-  }, downsample = downsample, msg = "Extracting median color")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_color_median, downsample, "Extracting median color")
 }
 
 #' Extract mode color
@@ -423,11 +366,8 @@ frame_extract_color_median <- function(tl_frames, downsample = 200) {
 #' @family color
 #' @export
 frame_extract_color_mode <- function(tl_frames, n_bins = 32, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_color_mode(rgb_array(img), n_bins = n_bins)
-  }, downsample = downsample, msg = "Extracting mode color")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, function(px) compute_color_mode(px, n_bins = n_bins),
+               downsample, "Extracting mode color")
 }
 
 #' Extract hue histogram from images
@@ -448,11 +388,8 @@ frame_extract_color_mode <- function(tl_frames, n_bins = 32, downsample = 200) {
 #' @family color
 #' @export
 frame_extract_hue_histogram <- function(tl_frames, n_bins = 12, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_hue_histogram(rgb_array(img), n_bins = n_bins)
-  }, downsample = downsample, msg = "Extracting hue histogram")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, function(px) compute_hue_histogram(px, n_bins = n_bins),
+               downsample, "Extracting hue histogram")
 }
 
 #' Extract Color Moments
@@ -491,9 +428,5 @@ frame_extract_hue_histogram <- function(tl_frames, n_bins = 12, downsample = 200
 #' @family color
 #' @export
 frame_extract_color_moments <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_color_moments(rgb_array(img))
-  }, downsample = downsample, msg = "Extracting color moments")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_color_moments, downsample, "Extracting color moments")
 }

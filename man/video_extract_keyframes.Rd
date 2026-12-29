@@ -42,10 +42,9 @@ straight from the file. Fast, no shot detection, but the positions are
 decided by the codec (typically every 1-2 seconds), not by content.
 }
 
-Uses \code{\link[av:encoding]{av::av_encode_video()}} with the ffmpeg \code{select=eq(pict_type,I)} filter
-to pull only I-frames from the video stream. No shot detection is
-performed. If the \code{av} path cannot write an image sequence, falls back to
-\code{system2("ffmpeg", ...)}.
+With ffmpeg installed, only the I-frames are decoded, which is much faster
+than reading the whole video. Otherwise \code{\link[av:encoding]{av::av_encode_video()}} decodes
+everything and keeps the I-frames. No shot detection is performed.
 }
 }
 \examples{
@@ -53,12 +52,10 @@ performed. If the \code{av} path cannot write an image sequence, falls back to
 keyframes <- video_extract_keyframes("film.mp4")
 }
 }
-\references{
-ffmpeg select filter: \url{https://ffmpeg.org/ffmpeg-filters.html#select}
-}
 \seealso{
 Other video: 
 \code{\link{detect_shot_changes}()},
+\code{\link{install_ffmpeg}()},
 \code{\link{video_download}()},
 \code{\link{video_extract_frames_by_seconds}()},
 \code{\link{video_extract_frames_evenly}()},

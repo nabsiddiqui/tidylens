@@ -1,3 +1,72 @@
+# tidylens 4.1.0
+
+## Faster
+
+Times are for a 12-minute 720p film on an Apple M4, 4.0.0 against 4.1.0 with
+ffmpeg installed.
+
+| Task | 4.0.0 | 4.1.0 |
+|------|-------|-------|
+| `video_extract_shots()` | 40.6 s | 5.8 s |
+| `video_extract_frames_evenly(n = 100)` | 25.9 s | 1.5 s |
+| `video_extract_frames_by_seconds(fps = 2)` | 31.0 s | 4.7 s |
+| `video_extract_keyframes()` | 29.5 s | 2.9 s |
+| `frame_extract_all()`, 1,468 frames | 12.9 s | 3.7 s |
+| 19 chained `frame_extract_*()` calls, 1,468 frames | 174 s | 6.2 s |
+
+* Video is read with the `ffmpeg` program when it is installed. Without it, the
+  `av` package is used as before. `options(tidylens.ffmpeg = FALSE)` forces `av`;
+  a path selects a particular ffmpeg.
+* `video_extract_shots()` no longer saves every analyzed frame, only one image
+  per shot.
+* Frames are decoded in parallel, on up to 8 cores (was 4).
+* The cache now holds a whole film. It used to keep 256 frames, so longer films
+  were decoded again on every call. `options(tidylens.cache_mb = 512)` sets its
+  size and replaces `tidylens.cache_size`.
+
+## New
+
+* `install_ffmpeg()` downloads ffmpeg for macOS, Windows, or Linux, without
+  administrator rights.
+* `video_extract_shots(fps = NULL)` analyzes every frame. On the film above it
+  finds all 129 cuts that PySceneDetect's adaptive detector finds, plus 5 more,
+  in 10 seconds. The default `fps = 2` finds 83 of the 129.
+
+## Fixed (values change for newly extracted frames)
+
+Feature values for image files you already have are unchanged.
+
+* HD video no longer gets a color shift. JPEG frames from BT.709 video, the HD
+  standard, were about 3 levels (of 255) too green on an ordinary frame and up
+  to 13 levels off in strong reds.
+* With ffmpeg, frames are saved as high-quality JPEGs. `av` compresses them
+  heavily, which put sharpness off by about 7% and GLCM contrast by 4%; both are
+  now within 0.5% of lossless frames. Files are about four times larger.
+* Shot scores are calculated from the video itself instead of from compressed
+  JPEGs, so a few cuts can move.
+
+## Fixed (errors)
+
+* `detect_shot_changes()` no longer fails when a frame cannot be read.
+* `video_extract_keyframes()` no longer deletes other images in `output_dir`
+  whose names start with the same prefix.
+* The console is no longer flooded with "Adding frame" messages.
+* `purrr` is no longer needed.
+
+# tidylens 4.0.0
+
+## Removed (breaking)
+
+* `frame_detect_faces()` and `frame_classify_scale()`. Both relied on
+  libfacedetection, a pretrained CNN, and shot scale was only about 64%
+  accurate. Every remaining feature is a plain formula. To keep using the
+  removed functions, install the last version that had them:
+  `devtools::install_github("nabsiddiqui/tidylens@86ca05d")`.
+* The packaged Random Forest model, its training scripts, and the suggested
+  packages `ranger` and `image.libfacedetection`.
+
+Shot detection (`video_extract_shots()`, `detect_shot_changes()`) is unchanged.
+
 # tidylens 3.4.1
 
 ## Fixed (output values change)

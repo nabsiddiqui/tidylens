@@ -5,6 +5,8 @@
 #'
 #' @param paths Character vector of image file paths. Length-0 is allowed and
 #'   returns an empty `tl_frames` tibble. Nonexistent paths are dropped.
+#' @param same_size The files all come from one video, so read the dimensions
+#'   from the first one only.
 #'
 #' @return A tibble of class `tl_frames` with columns:
 #'   - `id`: Filename without extension.
@@ -21,7 +23,7 @@
 #'
 #' @keywords internal
 #' @noRd
-load_frame_files <- function(paths) {
+load_frame_files <- function(paths, same_size = FALSE) {
   if (length(paths) == 0) {
     tbl <- tibble::tibble(
       id = character(),
@@ -49,46 +51,24 @@ load_frame_files <- function(paths) {
     local_path = normalizePath(files, mustWork = FALSE)
   )
 
-  # Get image metadata using magick + file info
-  n <- nrow(tbl)
-  widths <- integer(n)
-  heights <- integer(n)
-  formats <- character(n)
-  aspect_ratios <- numeric(n)
-  file_sizes <- integer(n)
-  
-  cli::cli_progress_bar("Reading image metadata", total = n)
-  
-  for (i in seq_len(n)) {
-    p <- tbl$local_path[i]
+  read_info <- function(path) {
     tryCatch({
-      # Image dimensions
-      img <- magick::image_read(p)
+      img <- magick::image_read(path)
+      on.exit(magick::image_destroy(img), add = TRUE)
       info <- magick::image_info(img)
-      widths[i] <- as.integer(info$width)
-      heights[i] <- as.integer(info$height)
-      formats[i] <- tolower(info$format)
-      aspect_ratios[i] <- info$width / info$height
-      
-      # File size
-      file_sizes[i] <- as.integer(file.info(p)$size)
+      list(width = as.integer(info$width), height = as.integer(info$height),
+           format = tolower(info$format))
     }, error = function(e) {
-      widths[i] <<- NA_integer_
-      heights[i] <<- NA_integer_
-      formats[i] <<- NA_character_
-      aspect_ratios[i] <<- NA_real_
-      file_sizes[i] <<- NA_integer_
+      list(width = NA_integer_, height = NA_integer_, format = NA_character_)
     })
-    cli::cli_progress_update()
   }
-  
-  cli::cli_progress_done()
+  infos <- lapply(if (same_size) tbl$local_path[1] else tbl$local_path, read_info)
 
-  tbl$width <- widths
-  tbl$height <- heights
-  tbl$format <- formats
-  tbl$aspect_ratio <- aspect_ratios
-  tbl$file_size_bytes <- file_sizes
+  tbl$width <- vapply(infos, `[[`, integer(1), "width")
+  tbl$height <- vapply(infos, `[[`, integer(1), "height")
+  tbl$format <- vapply(infos, `[[`, character(1), "format")
+  tbl$aspect_ratio <- tbl$width / tbl$height
+  tbl$file_size_bytes <- as.integer(file.size(tbl$local_path))
 
   class(tbl) <- c("tl_frames", class(tbl))
 

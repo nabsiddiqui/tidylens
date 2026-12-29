@@ -61,38 +61,38 @@ frame_extract_all <- function(tl_frames,
                               cores = NULL) {
   validate_tl_frames(tl_frames)
 
-  results <- map_images(tl_frames, function(img) {
-    rgb <- rgb_array(img)
-    gray <- gray_matrix(img)
-    out <- list()
-    out <- c(out, compute_brightness(gray, method = brightness_method))
-    out <- c(out, compute_color_mean(rgb))
-    out <- c(out, compute_saturation(rgb))
-    out <- c(out, compute_colourfulness(rgb))
-    out <- c(out, compute_warmth(rgb))
-    out <- c(out, compute_dominant_color(rgb))
-    out <- c(out, compute_color_variance(rgb))
-    out <- c(out, compute_color_median(rgb))
-    out <- c(out, compute_color_mode(rgb, n_bins = mode_bins))
-    out <- c(out, compute_hue_histogram(rgb, n_bins = hue_bins))
-    out <- c(out, compute_color_moments(rgb))
-    out <- c(out, compute_fluency(gray))
-    out <- c(out, compute_rule_of_thirds(gray))
-    out <- c(out, compute_visual_complexity(gray))
-    out <- c(out, compute_center_bias(gray, center_ratio = center_ratio))
-    out <- c(out, compute_glcm(gray, levels = glcm_levels, dx = glcm_dx, dy = glcm_dy))
-    out <- c(out, compute_sharpness(gray))
-    out <- c(out, compute_contrast(gray))
-    out <- c(out, compute_lbp(gray, radius = lbp_radius,
-                              n_points = lbp_n_points, bins = lbp_bins))
-    out
+  include_color_hist <- isTRUE(include_color_hist)
+  results <- map_images(tl_frames, function(px) {
+    list(
+      scalars = c(
+        compute_brightness(px, method = brightness_method),
+        compute_color_mean(px),
+        compute_saturation(px),
+        compute_colourfulness(px),
+        compute_warmth(px),
+        compute_dominant_color(px),
+        compute_color_variance(px),
+        compute_color_median(px),
+        compute_color_mode(px, n_bins = mode_bins),
+        compute_hue_histogram(px, n_bins = hue_bins),
+        compute_color_moments(px),
+        compute_fluency(px),
+        compute_rule_of_thirds(px),
+        compute_visual_complexity(px),
+        compute_center_bias(px, center_ratio = center_ratio),
+        compute_glcm(px, levels = glcm_levels, dx = glcm_dx, dy = glcm_dy),
+        compute_sharpness(px),
+        compute_contrast(px),
+        compute_lbp(px, radius = lbp_radius, n_points = lbp_n_points, bins = lbp_bins)
+      ),
+      color_hist = if (include_color_hist) compute_color_hist(px, bins = histogram_bins)
+    )
   }, downsample = downsample, msg = "Extracting all frame features",
-     cores = cores)
+     cores = cores, keep = FALSE)
 
-  out <- bind_results(tl_frames, results)
-  if (isTRUE(include_color_hist)) {
-    out <- frame_extract_color_histogram(out, bins = histogram_bins,
-                                         downsample = downsample)
+  out <- bind_results(tl_frames, lapply(results, `[[`, "scalars"))
+  if (include_color_hist) {
+    out <- add_color_hist(out, lapply(results, `[[`, "color_hist"), histogram_bins)
   }
   out
 }

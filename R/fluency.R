@@ -8,22 +8,17 @@ NULL
 
 # ---- internal matrix-level computations ------------------------------------
 
-compute_fluency <- function(gray) {
-  mat <- gray / 255.0
-  nr <- nrow(mat); nc <- ncol(mat)
-
-  int_vals <- pmin(255L, as.integer(round(mat * 255)))
-  hist_counts <- tabulate(int_vals + 1L, nbins = 256L)
-  probs <- hist_counts / sum(hist_counts)
-  probs <- probs[probs > 0]
-  entropy <- -sum(probs * log2(probs))
-  simplicity <- 1 - (entropy / 8)
+compute_fluency <- function(px) {
+  px <- as_px(px)
+  mat <- px$gray
+  nr <- px$nr; nc <- px$nc
+  simplicity <- 1 - (px$entropy / 8)
 
   mid_c <- nc %/% 2
   if (mid_c > 0) {
     left <- mat[, 1:mid_c, drop = FALSE]
     right <- mat[, nc:(nc - mid_c + 1), drop = FALSE]
-    symmetry_h <- 1 - mean(abs(left - right))
+    symmetry_h <- 1 - mean(abs(left - right)) / 255
   } else {
     symmetry_h <- NA_real_
   }
@@ -32,7 +27,7 @@ compute_fluency <- function(gray) {
   if (mid_r > 0) {
     top <- mat[1:mid_r, , drop = FALSE]
     bottom <- mat[nr:(nr - mid_r + 1), , drop = FALSE]
-    symmetry_v <- 1 - mean(abs(top - bottom))
+    symmetry_v <- 1 - mean(abs(top - bottom)) / 255
   } else {
     symmetry_v <- NA_real_
   }
@@ -44,7 +39,7 @@ compute_fluency <- function(gray) {
     q2 <- mean(mat[1:half_r, (half_c + 1):nc, drop = FALSE])
     q3 <- mean(mat[(half_r + 1):nr, 1:half_c, drop = FALSE])
     q4 <- mean(mat[(half_r + 1):nr, (half_c + 1):nc, drop = FALSE])
-    quadrant_var <- stats::var(c(q1, q2, q3, q4))
+    quadrant_var <- stats::var(c(q1, q2, q3, q4) / 255)
     balance <- 1 - min(quadrant_var * 4, 1)
   } else {
     balance <- NA_real_
@@ -58,11 +53,11 @@ compute_fluency <- function(gray) {
   )
 }
 
-compute_rule_of_thirds <- function(gray) {
-  mat <- gray
-  nr <- nrow(mat); nc <- ncol(mat)
+compute_rule_of_thirds <- function(px) {
+  px <- as_px(px)
+  nr <- px$nr; nc <- px$nc
   if (nr < 3 || nc < 3) return(list(rule_of_thirds = NA_real_))
-  gm <- grad_mag(mat)
+  gm <- px$grad
   third_rows <- round(c(nr / 3, 2 * nr / 3))
   third_cols <- round(c(nc / 3, 2 * nc / 3))
   power_points <- list(
@@ -91,22 +86,19 @@ compute_rule_of_thirds <- function(gray) {
   list(rule_of_thirds = score)
 }
 
-compute_visual_complexity <- function(gray) {
-  mat <- gray / 255.0
-  nr <- nrow(mat); nc <- ncol(mat)
-  hist_counts <- tabulate(pmin(255L, as.integer(round(mat * 255))) + 1L, nbins = 256L)
-  probs <- hist_counts / sum(hist_counts)
-  probs <- probs[probs > 0]
-  entropy <- -sum(probs * log2(probs)) / 8
-  edge_density <- if (nr >= 3 && nc >= 3) mean(grad_mag(mat) > 0.1) else 0
-  intensity_var <- stats::sd(mat)
-  complexity <- (entropy + edge_density + min(intensity_var, 1)) / 3
+compute_visual_complexity <- function(px) {
+  px <- as_px(px)
+  # An edge is a gradient above 0.1 on the 0-1 scale.
+  edge_density <- if (px$nr >= 3 && px$nc >= 3) mean(px$grad2 > 25.5^2) else 0
+  intensity_var <- hist_sd(px$hist_gray) / 255
+  complexity <- (px$entropy / 8 + edge_density + min(intensity_var, 1)) / 3
   list(visual_complexity = complexity)
 }
 
-compute_center_bias <- function(gray, center_ratio = 0.5) {
-  mat <- gray / 255.0
-  nr <- nrow(mat); nc <- ncol(mat)
+compute_center_bias <- function(px, center_ratio = 0.5) {
+  px <- as_px(px)
+  mat <- px$gray
+  nr <- px$nr; nc <- px$nc
   margin_r <- round(nr * (1 - center_ratio) / 2)
   margin_c <- round(nc * (1 - center_ratio) / 2)
   r1 <- margin_r + 1; r2 <- max(r1, nr - margin_r)
@@ -115,18 +107,20 @@ compute_center_bias <- function(gray, center_ratio = 0.5) {
   center <- mat[r1:r2, c1:c2, drop = FALSE]
   n_center <- length(center)
   n_total <- length(mat)
-  center_brightness <- mean(center)
+  center_brightness <- mean(center) / 255
   peripheral_brightness <- if (n_total > n_center) {
-    (sum(mat) - sum(center)) / (n_total - n_center)
+    (hist_mean(px$hist_gray) * n_total - mean(center) * n_center) /
+      (n_total - n_center) / 255
   } else {
     NaN
   }
 
   if (nr >= 3 && nc >= 3) {
-    gm <- grad_mag(mat)
-    center_salience <- mean(gm[r1:r2, c1:c2, drop = FALSE])
+    gm <- px$grad
+    center_grad <- sum(gm[r1:r2, c1:c2, drop = FALSE])
+    center_salience <- center_grad / n_center / 255
     peripheral_salience <- if (n_total > n_center) {
-      (sum(gm) - sum(gm[r1:r2, c1:c2, drop = FALSE])) / (n_total - n_center)
+      (sum(gm) - center_grad) / (n_total - n_center) / 255
     } else {
       NaN
     }
@@ -169,11 +163,7 @@ compute_center_bias <- function(gray, center_ratio = 0.5) {
 #' @family fluency
 #' @export
 frame_extract_fluency_metrics <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_fluency(gray_matrix(img))
-  }, downsample = downsample, msg = "Extracting fluency metrics")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_fluency, downsample, "Extracting fluency metrics")
 }
 
 #' Compute rule of thirds adherence
@@ -189,11 +179,7 @@ frame_extract_fluency_metrics <- function(tl_frames, downsample = 200) {
 #' @family fluency
 #' @export
 frame_extract_rule_of_thirds <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_rule_of_thirds(gray_matrix(img))
-  }, downsample = downsample, msg = "Computing rule of thirds")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_rule_of_thirds, downsample, "Computing rule of thirds")
 }
 
 #' Extract visual complexity
@@ -209,11 +195,8 @@ frame_extract_rule_of_thirds <- function(tl_frames, downsample = 200) {
 #' @family fluency
 #' @export
 frame_extract_visual_complexity <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_visual_complexity(gray_matrix(img))
-  }, downsample = downsample, msg = "Extracting visual complexity")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_visual_complexity, downsample,
+               "Extracting visual complexity")
 }
 
 #' Analyze center bias
@@ -234,9 +217,6 @@ frame_extract_visual_complexity <- function(tl_frames, downsample = 200) {
 #' @family fluency
 #' @export
 frame_extract_center_bias <- function(tl_frames, center_ratio = 0.5, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_center_bias(gray_matrix(img), center_ratio = center_ratio)
-  }, downsample = downsample, msg = "Analyzing center bias")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, function(px) compute_center_bias(px, center_ratio = center_ratio),
+               downsample, "Analyzing center bias")
 }

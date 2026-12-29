@@ -43,6 +43,7 @@ videos <- sapply(urls, video_download)
 \seealso{
 Other video: 
 \code{\link{detect_shot_changes}()},
+\code{\link{install_ffmpeg}()},
 \code{\link{video_extract_frames_by_seconds}()},
 \code{\link{video_extract_frames_evenly}()},
 \code{\link{video_extract_keyframes}()},

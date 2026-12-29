@@ -17,20 +17,27 @@
 devtools::install_github("nabsiddiqui/tidylens")
 ```
 
-Optional packages for video extraction and face detection:
+For video extraction, install the `av` package:
 
 ```r
 install.packages("av")
-install.packages("image.libfacedetection", repos = "https://bnosac.r-universe.dev")
 ```
+
+Then run this once. It downloads the free [ffmpeg](https://ffmpeg.org) program, which reads video 6 to 15 times faster and saves sharper frames:
+
+```r
+tidylens::install_ffmpeg()
+```
+
+It works on macOS, Windows, and Linux and needs no administrator rights. If you already have ffmpeg, tidylens finds it by itself.
 
 ---
 
 ## What tidylens Does
 
-Tidylens is a local-first toolkit for film analysis in R. It turns a video file into a `tl_frames` tibble, then lets you add classical, inspectable visual features and detect shots and shot scales.
+Tidylens is a local-first toolkit for film analysis in R. It turns a video file into a `tl_frames` tibble, then lets you add classical, inspectable visual features and detect shots.
 
-Everything runs on your own computer, with no cloud APIs or outside model services. Color, composition, texture, and shot-boundary features are plain formulas. The one exception is face detection: `frame_detect_faces()` and the face-coverage input to `frame_classify_scale()` use [libfacedetection](https://github.com/ShiqiYu/libfacedetection), a small pretrained neural network (CNN).
+Every feature is a plain formula that runs on your own computer: no CNNs, no trained models, and no cloud APIs.
 
 ```r
 library(tidylens)
@@ -57,7 +64,7 @@ frames <- video_extract_frames_evenly("movie.mp4", n = 100)
 keyframes <- video_extract_keyframes("movie.mp4")
 ```
 
-`video_extract_frames_by_seconds()`, `video_extract_frames_evenly()`, and `video_extract_keyframes()` produce frame rows. These are useful for color, composition, face, texture, and vector-representation features.
+`video_extract_frames_by_seconds()`, `video_extract_frames_evenly()`, and `video_extract_keyframes()` produce frame rows. These are useful for color, composition, texture, and vector-representation features.
 
 ---
 
@@ -66,12 +73,15 @@ keyframes <- video_extract_keyframes("movie.mp4")
 ```r
 shots <- video_extract_shots("movie.mp4")
 # columns include: shot_id, start_time, end_time, duration
-
-# Optionally classify shot scale with a classical Random Forest
-shots <- shots |> frame_classify_scale()
 ```
 
-`video_extract_shots()` detects shot boundaries and returns one representative frame per shot. Shot rows carry `duration`, `start_time`, and `end_time` for downstream pacing analysis you do yourself. Shot scale is a separate step: `frame_classify_scale()` runs a classical Random Forest on engineered features (spectral residual saliency, face coverage, geometry, color, texture) and adds `shot_scale` (`Close`, `Medium`, `Long`) plus `shot_scale_confidence`.
+For films with fast cutting, analyze every frame. It finds many more cuts and, with ffmpeg, takes only a little longer:
+
+```r
+shots <- video_extract_shots("movie.mp4", fps = NULL)
+```
+
+`video_extract_shots()` detects shot boundaries and returns one representative frame per shot. Shot rows carry `duration`, `start_time`, and `end_time` for downstream pacing analysis you do yourself.
 
 ---
 
@@ -98,11 +108,16 @@ frames <- frames |>
   frame_extract_color_histogram()
 ```
 
-Decoded frames and pixel arrays are cached in memory across calls, so chained
-`frame_extract_*()` functions read each file once. Frame loops run in parallel
-when available: set `options(tidylens.cores = 6)` to choose the number of
-workers (defaults to up to 4 for 8+ frames on Unix). `clear_tidylens_cache()`
-frees the cache; `options(tidylens.cache = FALSE)` disables it.
+Decoded frames are cached in memory across calls, so chained
+`frame_extract_*()` functions read each file once. On macOS and Linux, frames
+are processed in parallel on up to 8 cores.
+
+| Option | Effect |
+|--------|--------|
+| `options(tidylens.cores = 4)` | Number of cores to use |
+| `options(tidylens.cache_mb = 1024)` | Cache size in MB (default 512) |
+| `options(tidylens.cache = FALSE)` | Turn the cache off; `clear_tidylens_cache()` empties it |
+| `options(tidylens.ffmpeg = FALSE)` | Read video with `av` even if ffmpeg is installed |
 
 Selected feature families:
 
@@ -111,8 +126,6 @@ Selected feature families:
 | Color | `frame_extract_brightness()`, `frame_extract_warmth()`, `frame_extract_hue_histogram()` |
 | Composition | `frame_extract_fluency_metrics()`, `frame_extract_rule_of_thirds()`, `frame_extract_center_bias()` |
 | Texture | `frame_extract_glcm()`, `frame_extract_sharpness()`, `frame_extract_contrast()` |
-| Detection | `frame_detect_faces()` |
-| Classification | `frame_classify_scale()` |
 | Vector representations | `frame_extract_color_histogram()`, `frame_extract_lbp_histogram()` |
 
 ---
@@ -123,7 +136,6 @@ Selected feature families:
 library(tidylens)
 
 shots <- video_extract_shots("movie.mp4") |>
-  frame_classify_scale() |>
   frame_extract_all()
 ```
 
@@ -139,13 +151,9 @@ shots <- video_extract_shots("movie.mp4") |>
 
 `frame_extract_all()`, `frame_extract_brightness()`, `frame_extract_color_mean()`, `frame_extract_color_median()`, `frame_extract_color_mode()`, `frame_extract_saturation()`, `frame_extract_colourfulness()`, `frame_extract_warmth()`, `frame_extract_dominant_color()`, `frame_extract_color_variance()`, `frame_extract_color_moments()`, `frame_extract_hue_histogram()`, `frame_extract_fluency_metrics()`, `frame_extract_rule_of_thirds()`, `frame_extract_visual_complexity()`, `frame_extract_center_bias()`, `frame_extract_glcm()`, `frame_extract_sharpness()`, `frame_extract_contrast()`, `frame_extract_color_histogram()`, `frame_extract_lbp_histogram()`
 
-### Detection And Classification
-
-`frame_detect_faces()`, `frame_classify_scale()`
-
 ### Utilities
 
-`is_tl_frames()`, `clear_tidylens_cache()`
+`is_tl_frames()`, `clear_tidylens_cache()`, `install_ffmpeg()`
 
 ---
 

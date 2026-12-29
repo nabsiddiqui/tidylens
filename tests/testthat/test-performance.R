@@ -1,5 +1,5 @@
-# Tests for the fast paths: vectorised LBP / saliency / adaptive cuts,
-# decoded-image cache, batched shot-scale prediction, and frame_extract_all().
+# Tests for the fast paths: vectorised LBP / adaptive cuts, decoded-image
+# cache, and frame_extract_all().
 
 make_frames_for_speed <- function(n = 3, w = 64, h = 48) {
   tmp <- tempfile(pattern = "tl-speed")
@@ -33,18 +33,6 @@ test_that("vectorised LBP matches the reference per-pixel loop", {
   }
   expected <- tabulate(codes + 1L, nbins = 59) / length(codes)
   expect_equal(unname(unlist(got)), expected, tolerance = 1e-12)
-})
-
-test_that("vectorised box mean matches a naive mean over padded windows", {
-  set.seed(2)
-  nr <- 12; nc <- 15; pad <- 2; sz <- 2 * pad + 1
-  padded <- matrix(runif((nr + 2 * pad) * (nc + 2 * pad)), nr + 2 * pad)
-  got <- tidylens:::box_mean_padded(padded, nr, nc, sz)
-  ref <- matrix(0, nr, nc)
-  for (i in 1:nr) for (j in 1:nc) {
-    ref[i, j] <- mean(padded[i:(i + sz - 1), j:(j + sz - 1)])
-  }
-  expect_equal(got, ref, tolerance = 1e-12)
 })
 
 test_that("vectorised adaptive cuts match the reference loop", {
@@ -134,11 +122,3 @@ test_that("frame_extract_all works with multiple cores", {
   expect_false(any(is.na(out$brightness)))
 })
 
-test_that("frame_classify_scale works in parallel and matches serial", {
-  skip_if_not(requireNamespace("ranger", quietly = TRUE), "ranger not available")
-  frames <- make_frames_for_speed(9, 64, 64)
-  serial <- frame_classify_scale(frames)
-  par <- frame_classify_scale(frames)
-  expect_equal(serial$shot_scale, par$shot_scale)
-  expect_equal(serial$shot_scale_confidence, par$shot_scale_confidence)
-})

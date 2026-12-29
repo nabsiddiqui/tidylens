@@ -2,7 +2,7 @@
 % Please edit documentation in R/utils.R
 \name{clear_tidylens_cache}
 \alias{clear_tidylens_cache}
-\title{Clear the tidylens decoded-image cache}
+\title{Clear the tidylens pixel cache}
 \usage{
 clear_tidylens_cache()
 }
@@ -10,10 +10,11 @@ clear_tidylens_cache()
 \code{TRUE}, invisibly.
 }
 \description{
-Tidylens caches decoded and downsampled frames in memory so that chained
+Tidylens keeps decoded and downsampled frames in memory so that chained
 \verb{frame_extract_*()} calls do not re-read the same image files. The cache is
-bounded (default 256 images) and keyed by path, modification time, size, and
-downsample size, so edited files are re-read automatically. Call this
-function to free memory immediately; setting
-\code{options(tidylens.cache = FALSE)} disables the cache entirely.
+limited to 512 MB, enough for several thousand frames; change that with
+\code{options(tidylens.cache_mb = )}. Frames are keyed by path, modification
+time, size, and downsample size, so edited files are re-read automatically.
+Call this function to free memory immediately, or set
+\code{options(tidylens.cache = FALSE)} to turn the cache off.
 }

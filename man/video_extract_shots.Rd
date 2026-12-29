@@ -21,7 +21,9 @@ video_extract_shots(
 \arguments{
 \item{video_path}{Path to video file.}
 
-\item{fps}{Frames per second to analyze. Higher = more accurate but slower. Default 2.}
+\item{fps}{Frames per second to analyze. Default 2. \code{NULL} analyzes every
+frame, which finds many more of the cuts in fast-cut films; with ffmpeg
+installed it takes about as long as \code{fps = 2}.}
 
 \item{method}{Shot-detection method: \code{"adaptive"} (default), \code{"content"}, or
 \code{"histogram"} (pre-1.x behaviour). See \code{\link[=detect_shot_changes]{detect_shot_changes()}}.}
@@ -38,8 +40,8 @@ video_extract_shots(
 \item{min_scene_len}{Minimum gap between cuts, in analysis frames. By default the gap
 is derived from \code{fps} (about 0.25 s) to suppress flash/strobe; set to 0 to disable.}
 
-\item{output_dir}{Directory for extracted frames. Default is a new temporary
-directory for each call.}
+\item{output_dir}{Directory for the representative frames. Default is a new
+temporary directory for each call.}
 
 \item{position}{Which frame to keep for each shot: \code{"first"}, \code{"middle"},
 or \code{"last"}. Default \code{"middle"}.}
@@ -57,10 +59,8 @@ A tibble with one row per shot containing:
 \item \code{start_frame}: Frame index of start.
 \item \code{end_frame}: Frame index of end.
 \item \code{n_frames}: Number of frames in shot.
-\item \code{frame_path}: Path to representative frame image.
+\item \code{local_path}: Path to representative frame image.
 }
-
-To classify shot scale, pipe the result into \code{\link[=frame_classify_scale]{frame_classify_scale()}}.
 }
 \description{
 Analyze a video file directly to detect shots and return timing information.
@@ -88,6 +88,7 @@ See: Lienhart, R. (2001). Reliable Transition Detection in Videos.
 \seealso{
 Other video: 
 \code{\link{detect_shot_changes}()},
+\code{\link{install_ffmpeg}()},
 \code{\link{video_download}()},
 \code{\link{video_extract_frames_by_seconds}()},
 \code{\link{video_extract_frames_evenly}()},

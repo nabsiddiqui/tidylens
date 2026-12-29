@@ -27,6 +27,7 @@ Retrieve metadata about a video file as a tibble.
 \seealso{
 Other video: 
 \code{\link{detect_shot_changes}()},
+\code{\link{install_ffmpeg}()},
 \code{\link{video_download}()},
 \code{\link{video_extract_frames_by_seconds}()},
 \code{\link{video_extract_frames_evenly}()},

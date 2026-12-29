@@ -1,15 +1,15 @@
 # Tidylens Naming Convention
 
-Tidylens v3.x uses a film-first, classical-only vocabulary.
+Tidylens uses a film-first, classical-only vocabulary.
 
 ## Prefixes
 
 | Prefix | Meaning | Examples |
 |--------|---------|----------|
-| `frame_` | Per-frame operations on a `tl_frames` tibble | `frame_extract_brightness()`, `frame_extract_glcm()`, `frame_classify_scale()` |
+| `frame_` | Per-frame operations on a `tl_frames` tibble | `frame_extract_brightness()`, `frame_extract_glcm()` |
 | `video_` | Video file operations: download, probe, and video-to-frame extraction | `video_download()`, `video_get_info()`, `video_extract_shots()`, `video_extract_frames_by_seconds()` |
 
-Unprefixed helpers are limited to object checks and sequence operations: `is_tl_frames()` and `detect_shot_changes()`.
+Unprefixed helpers are limited to object checks, sequence operations, and package upkeep: `is_tl_frames()`, `detect_shot_changes()`, `clear_tidylens_cache()`, and `install_ffmpeg()`.
 
 The distinction is by **input type**: `video_*` functions take a video **file path**; `frame_*` functions take an already-extracted `tl_frames` tibble.
 
@@ -17,7 +17,7 @@ The distinction is by **input type**: `video_*` functions take a video **file pa
 
 All public analysis functions operate on a `tl_frames` tibble. A row is one extracted frame or representative shot frame with at least `id` and `local_path`; shot rows also include timing columns such as `start_time`, `end_time`, and `duration`.
 
-The internal file loader is not part of the public API in v3.x. Users should start from video files with `video_extract_*()`.
+The internal file loader is not part of the public API. Users should start from video files with `video_extract_*()`.
 
 ## Public Families
 
@@ -38,13 +38,15 @@ frame_extract_glcm()
 frame_extract_sharpness()
 frame_extract_contrast()
 frame_extract_lbp_histogram()
-frame_detect_faces()
-frame_classify_scale()
 ```
+
+## v4.0 Removals
+
+`frame_detect_faces()` and `frame_classify_scale()` were removed because both relied on a pretrained CNN (libfacedetection). Every remaining feature is formula-based.
 
 ## v3.x Removals
 
-Tidylens is a classical, local film-frame analysis toolkit. Only face detection uses a CNN (libfacedetection). The public workflow starts from video files rather than still-image collections.
+Tidylens is a classical, local, no-CNN film-frame analysis toolkit. The public workflow starts from video files rather than still-image collections.
 
 Vector representations are `frame_extract_color_histogram()` and `frame_extract_lbp_histogram()`.
 

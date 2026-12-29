@@ -29,6 +29,7 @@ Extract frames at regular intervals to create a summary of the video.
 \seealso{
 Other video: 
 \code{\link{detect_shot_changes}()},
+\code{\link{install_ffmpeg}()},
 \code{\link{video_download}()},
 \code{\link{video_extract_frames_by_seconds}()},
 \code{\link{video_extract_keyframes}()},

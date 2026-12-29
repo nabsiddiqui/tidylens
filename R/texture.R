@@ -27,17 +27,18 @@ glcm_tables <- function(levels) {
 
 # ---- internal matrix-level computations ------------------------------------
 
-compute_glcm <- function(gray, levels = 32, dx = 1, dy = 0) {
-  q <- as.integer(gray / 256 * (levels - 0.001))
-  dim(q) <- dim(gray)
-  nr <- nrow(q); nc <- ncol(q)
+compute_glcm <- function(px, levels = 32, dx = 1, dy = 0) {
+  px <- as_px(px)
+  nr <- px$nr; nc <- px$nc
+  level <- as.integer(0:255 / 256 * (levels - 0.001))
+  q <- matrix(level[px$gray + 1L], nr, nc)
   i_lo <- max(1, 1 - dy); i_hi <- min(nr, nr - dy)
   j_lo <- max(1, 1 - dx); j_hi <- min(nc, nc - dx)
   glcm <- matrix(0L, nrow = levels, ncol = levels)
   if (i_hi >= i_lo && j_hi >= j_lo) {
     a <- q[i_lo:i_hi, j_lo:j_hi, drop = FALSE]
     b <- q[(i_lo + dy):(i_hi + dy), (j_lo + dx):(j_hi + dx), drop = FALSE]
-    idx <- as.integer(a) * levels + as.integer(b) + 1L
+    idx <- a * as.integer(levels) + b + 1L
     counts <- tabulate(idx, nbins = levels * levels)
     glcm <- matrix(counts, nrow = levels, ncol = levels, byrow = FALSE)
     glcm <- glcm + t(glcm)
@@ -74,34 +75,36 @@ compute_glcm <- function(gray, levels = 32, dx = 1, dy = 0) {
 }
 
 # Variance of the 4-neighbour Laplacian (standard Pech-Pacheco focus measure).
-compute_sharpness <- function(gray) {
-  mat <- gray / 255.0
-  nr <- nrow(mat); nc <- ncol(mat)
+compute_sharpness <- function(px) {
+  px <- as_px(px)
+  mat <- px$gray
+  nr <- px$nr; nc <- px$nc
   if (nr < 3 || nc < 3) return(list(sharpness = 0))
-  lap <- mat[2:(nr - 1), 2:(nc - 1)] * (-4) +
+  lap <- mat[2:(nr - 1), 2:(nc - 1)] * (-4L) +
     mat[1:(nr - 2), 2:(nc - 1)] + mat[3:nr, 2:(nc - 1)] +
     mat[2:(nr - 1), 1:(nc - 2)] + mat[2:(nr - 1), 3:nc]
-  list(sharpness = as.numeric(stats::var(as.vector(lap))))
+  list(sharpness = stats::var(as.vector(lap)) / 255^2)
 }
 
-compute_contrast <- function(gray) {
-  l <- as.numeric(gray) / 255.0
-  rms <- stats::sd(l)
-  lo <- min(l); hi <- max(l)
-  mich <- if ((lo + hi) > 0) (hi - lo) / (hi + lo) else 0
-  list(rms_contrast = as.numeric(rms), michelson_contrast = as.numeric(mich))
+compute_contrast <- function(px) {
+  px <- as_px(px)
+  ends <- hist_range(px$hist_gray)
+  mich <- if (sum(ends) > 0) diff(ends) / sum(ends) else 0
+  list(rms_contrast = hist_sd(px$hist_gray) / 255, michelson_contrast = mich)
 }
 
 # Vectorised local binary pattern histogram. For every interior pixel the
 # code bit k is 1 when neighbour k is >= the centre pixel. This replaces the
 # per-pixel R loop with a handful of matrix comparisons.
-compute_lbp <- function(gray, radius = 1, n_points = 8, bins = NULL) {
+compute_lbp <- function(px, radius = 1, n_points = 8, bins = NULL) {
+  px <- as_px(px)
+  gray <- px$gray
   uniform_lookup <- build_lbp_uniform_lookup(n_points)
   default_bins <- n_points * (n_points - 1L) + 3L
   if (is.null(bins)) bins <- default_bins
   if (bins < default_bins) uniform_lookup <- pmin(uniform_lookup, bins - 1L)
 
-  nr <- nrow(gray); nc <- ncol(gray)
+  nr <- px$nr; nc <- px$nc
   if (nr < (2 * radius + 1) || nc < (2 * radius + 1)) {
     return(as.list(stats::setNames(rep(0, bins), paste0("lbp_", seq_len(bins)))))
   }
@@ -121,10 +124,10 @@ compute_lbp <- function(gray, radius = 1, n_points = 8, bins = NULL) {
   }
 
   centre <- gray[rows, cols, drop = FALSE]
-  codes <- integer(length(centre)) * 0L
+  codes <- integer(length(centre))
   for (k in seq_len(n_points)) {
     nb <- gray[rows + offs[k, 1], cols + offs[k, 2], drop = FALSE]
-    codes <- codes + bitwShiftL(as.integer(nb >= centre), k - 1L)
+    codes <- codes + (nb >= centre) * as.integer(2^(k - 1))
   }
   mapped <- uniform_lookup[codes + 1L]
   h <- tabulate(mapped + 1L, nbins = bins) / length(mapped)
@@ -178,11 +181,8 @@ compute_lbp <- function(gray, radius = 1, n_points = 8, bins = NULL) {
 #' @export
 frame_extract_glcm <- function(tl_frames, levels = 32, dx = 1, dy = 0,
                                downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_glcm(gray_matrix(img), levels = levels, dx = dx, dy = dy)
-  }, downsample = downsample, msg = "Extracting GLCM texture features")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, function(px) compute_glcm(px, levels = levels, dx = dx, dy = dy),
+               downsample, "Extracting GLCM texture features")
 }
 
 #' Extract sharpness (variance of Laplacian)
@@ -212,11 +212,7 @@ frame_extract_glcm <- function(tl_frames, levels = 32, dx = 1, dy = 0,
 #' @family texture
 #' @export
 frame_extract_sharpness <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_sharpness(gray_matrix(img))
-  }, downsample = downsample, msg = "Extracting sharpness")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_sharpness, downsample, "Extracting sharpness")
 }
 
 #' Extract contrast (RMS and Michelson)
@@ -247,11 +243,7 @@ frame_extract_sharpness <- function(tl_frames, downsample = 200) {
 #' @family texture
 #' @export
 frame_extract_contrast <- function(tl_frames, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_contrast(gray_matrix(img))
-  }, downsample = downsample, msg = "Extracting contrast")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, compute_contrast, downsample, "Extracting contrast")
 }
 
 #' Extract Local Binary Pattern (LBP) histogram
@@ -297,11 +289,9 @@ frame_extract_contrast <- function(tl_frames, downsample = 200) {
 #' @export
 frame_extract_lbp_histogram <- function(tl_frames, radius = 1, n_points = 8,
                                         bins = NULL, downsample = 200) {
-  validate_tl_frames(tl_frames)
-  results <- map_images(tl_frames, function(img) {
-    compute_lbp(gray_matrix(img), radius = radius, n_points = n_points, bins = bins)
-  }, downsample = downsample, msg = "Extracting LBP histograms")
-  bind_results(tl_frames, results)
+  add_features(tl_frames, function(px) {
+    compute_lbp(px, radius = radius, n_points = n_points, bins = bins)
+  }, downsample, "Extracting LBP histograms")
 }
 
 # ---- LBP internals ---------------------------------------------------------

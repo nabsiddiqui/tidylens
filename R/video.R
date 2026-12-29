@@ -46,12 +46,6 @@ video_extract_frames_by_seconds <- function(video_path,
                                  format = "jpg",
                                  prefix = "frame") {
 
-  if (!requireNamespace("av", quietly = TRUE)) {
-    cli::cli_abort(
-      "Package {.pkg av} is required for video processing. Install with: install.packages('av')"
-    )
-  }
-
   # Only one of every/fps may be specified. Use missing() so an internal
   # caller passing fps= doesn't trip the guard against every's default value.
   if (!missing(every) && !is.null(fps)) {
@@ -82,55 +76,30 @@ video_extract_frames_by_seconds <- function(video_path,
     return(result)
   }
 
-  if (!file.exists(video_path)) {
-    cli::cli_abort("Video file not found: {.file {video_path}}")
-  }
+  info <- video_get_info(video_path)
+  cli::cli_alert_info(
+    "Video: {info$total_frames} frames, {round(info$fps, 1)} fps, {round(info$duration, 1)}s"
+  )
+  cli::cli_alert_info("Extracting frames at {signif(fps, 4)} fps...")
 
-  # Create output directory
-  if (!dir.exists(output_dir)) {
-    dir.create(output_dir, recursive = TRUE)
+  paths <- NULL
+  # Jumping from frame to frame beats decoding everything once they are at
+  # least 5 seconds apart. Both ways give identical files.
+  if (fps <= 1 / 5 && nzchar(ffmpeg_path())) {
+    index <- seq_len(max(1, round(video_stream_seconds(info) * fps)))
+    all_found <- FALSE
+    paths <- collect_images(output_dir, prefix, format, function(pattern) {
+      all_found <<- grab_frames(video_path, index, fps, sprintf(pattern, index),
+                                look_back = 3 / native_fps(info))
+    })
+    # Uneven frame rate: only a full pass finds the right frames.
+    if (!all_found) paths <- NULL
   }
-  
-  # Get video info
-  info <- av::av_media_info(video_path)
-  video_info <- info$video
-  
-  if (nrow(video_info) == 0) {
-    cli::cli_abort("No video stream found in {.file {video_path}}")
-  }
-  
-  total_frames <- video_info$frames[1]
-  video_fps <- video_info$framerate[1]
-  duration <- info$duration
-  
-  cli::cli_alert_info("Video: {total_frames} frames, {round(video_fps, 1)} fps, {round(duration, 1)}s")
-  
-  extract_fps <- fps %||% 1
-  
-  cli::cli_alert_info("Extracting frames at {extract_fps} fps...")
-  
-  # Extract frames using av (suppress ffmpeg warnings)
-  extracted_files <- suppressMessages(suppressWarnings(
-    av::av_video_images(
-      video = video_path,
-      destdir = output_dir,
-      format = format,
-      fps = extract_fps
-    )
-  ))
-  
-  cli::cli_alert_success("Extracted {length(extracted_files)} frames")
-  
-  # Rename files to match our pattern
-  new_paths <- character(length(extracted_files))
-  for (i in seq_along(extracted_files)) {
-    new_name <- file.path(output_dir, sprintf("%s_%06d.%s", prefix, i, format))
-    file.rename(extracted_files[i], new_name)
-    new_paths[i] <- new_name
-  }
-  
-  # Create tl_frames tibble and add video_source
-  result <- load_frame_files(new_paths)
+  paths <- paths %||% write_frames(video_path, output_dir, prefix, format, fps)
+
+  cli::cli_alert_success("Extracted {length(paths)} frames")
+
+  result <- load_frame_files(paths, same_size = TRUE)
   result$video_source <- normalizePath(video_path, mustWork = FALSE)
   
   result
@@ -236,6 +205,18 @@ video_download <- function(url, destfile = NULL, overwrite = FALSE) {
   invisible(destfile)
 }
 
+# Containers without a frame count or frame rate report 0 or NA.
+native_fps <- function(info) {
+  if (is.finite(info$fps) && info$fps > 0) info$fps else 25
+}
+
+# Length of the picture track, which can be shorter than the sound.
+video_stream_seconds <- function(info) {
+  frames <- info$total_frames
+  if (!is.finite(frames) || frames <= 0) return(info$duration)
+  min(info$duration, frames / native_fps(info))
+}
+
 #' Get video information
 #'
 #' Retrieve metadata about a video file as a tibble.
@@ -326,12 +307,11 @@ video_extract_frames_evenly <- function(video_path,
 
 #' Detect shot changes in a sequence of frames
 #'
-#' Detects shot boundaries (cuts) by measuring color histogram differences
-#' between consecutive frames. Uses a simple but effective algorithm:
-#' computes normalized color histograms for each frame and measures the
-#' chi-squared distance between consecutive frames.
+#' Detects shot boundaries (cuts) by measuring how much the picture changes
+#' between consecutive frames. See Details for the three available measures.
 #'
-#' @param frames A tl_frames tibble.
+#' @param frames A tl_frames tibble. An unreadable frame is treated as a repeat
+#'   of the frame before it.
 #' @param method Shot-detection method: `"adaptive"` (default), `"content"`,
 #'   or `"histogram"` (original pre-1.x behaviour).
 #' @param threshold Threshold for the histogram and content methods. Higher =
@@ -407,30 +387,21 @@ detect_shot_changes <- function(frames,
 
   method <- match.arg(method)
 
+  cli::cli_alert_info("Detecting shot boundaries ({method})...")
+  diffs <- score_files(frames, method, bins, downsample)
+  find_shots(diffs, frames$id, method, threshold, adaptive_threshold, window,
+             min_content_val, min_scene_len)
+}
+
+# ---- internals -------------------------------------------------------------
+
+# Turn change scores into a tibble of shots. diffs[i] is the change between
+# frames i and i + 1.
+find_shots <- function(diffs, ids, method, threshold, adaptive_threshold, window,
+                       min_content_val, min_scene_len) {
+  n <- length(ids)
   if (is.null(threshold)) threshold <- if (method == "content") 27 else 0.5
 
-  # Per-frame descriptors depend on method
-  if (method == "histogram") {
-    descriptors <- compute_histograms(frames, bins, downsample)
-    score <- function(prev, curr) {
-      denom <- prev + curr
-      denom[denom == 0] <- 1
-      sum((prev - curr)^2 / denom) / 2
-    }
-  } else {
-    descriptors <- compute_hsv_planes(frames, downsample)
-    score <- hsv_content_score
-  }
-
-  cli::cli_alert_info("Detecting shot boundaries ({method})...")
-
-  # Consecutive-frame score vector (length n-1; score[i] is between i and i+1)
-  diffs <- numeric(n - 1)
-  for (i in seq_len(n - 1)) {
-    diffs[i] <- score(descriptors[[i]], descriptors[[i + 1]])
-  }
-
-  # Decide cut positions depending on method
   if (method == "adaptive") {
     cuts <- adaptive_cuts(diffs, adaptive_threshold, window, min_content_val)
   } else {
@@ -452,7 +423,16 @@ detect_shot_changes <- function(frames,
     cuts <- cuts[keep]
   }
 
-  shots <- build_shots(cuts, n, frames)
+  starts <- c(1L, as.integer(cuts) + 1L)
+  ends <- c(as.integer(cuts), n)
+  shots <- tibble::tibble(
+    shot_id = seq_along(starts),
+    start_frame = starts,
+    end_frame = ends,
+    start_id = ids[starts],
+    end_id = ids[ends],
+    n_frames = ends - starts + 1L
+  )
   attr(shots, "frame_differences") <- diffs
   attr(shots, "method") <- method
 
@@ -461,39 +441,103 @@ detect_shot_changes <- function(frames,
   shots
 }
 
-# ---- internals -------------------------------------------------------------
-
-# Per-frame normalised RGB color histograms (vector of length bins*3).
-compute_histograms <- function(frames, bins, downsample) {
-  bin_width <- 256 / bins
-  map_images(frames, function(img) {
-    data <- rgb_array(img)
-    h_r <- tabulate(as.integer(as.vector(data[, , 1]) / bin_width) + 1L, nbins = bins)
-    h_g <- tabulate(as.integer(as.vector(data[, , 2]) / bin_width) + 1L, nbins = bins)
-    h_b <- tabulate(as.integer(as.vector(data[, , 3]) / bin_width) + 1L, nbins = bins)
-    total <- sum(h_r) + sum(h_g) + sum(h_b)
-    c(h_r, h_g, h_b) / total
-  }, downsample = downsample, msg = "Computing histograms")
+# Change scores between the consecutive frames of one block of pixels: raw or
+# integer RGB triplets for `n` frames of equal size.
+score_block <- function(rgb, n, method, bins) {
+  if (n < 2L) return(numeric(0))
+  rgb <- as.integer(rgb)
+  dim(rgb) <- c(3L, length(rgb) / 3L)
+  r <- rgb[1L, ]
+  g <- rgb[2L, ]
+  b <- rgb[3L, ]
+  if (method == "histogram") histogram_scores(r, g, b, n, bins) else hsv_scores(r, g, b, n)
 }
 
-# Per-frame HSV planes (H, S, V as integer matrices, 0-255).
-compute_hsv_planes <- function(frames, downsample) {
-  map_images(frames, function(img) {
-    img <- magick::image_convert(img, colorspace = "HSV")
-    data <- as.integer(magick::image_data(img, channels = "rgb"))  # H,S,V in the 3 planes
-    list(h = data[, , 1], s = data[, , 2], v = data[, , 3])
-  }, downsample = downsample, msg = "Computing HSV frames")
+# Chi-squared distance between normalised RGB color histograms (0-1).
+histogram_scores <- function(r, g, b, n, bins) {
+  bin <- as.integer(floor(0:255 / (256 / bins)))
+  column <- rep(seq_len(n) - 1L, each = length(r) / n) * bins + 1L
+  count <- function(x) matrix(tabulate(bin[x + 1L] + column, bins * n), bins, n)
+  h <- rbind(count(r), count(g), count(b)) / (3 * length(r) / n)
+  prev <- h[, -n, drop = FALSE]
+  curr <- h[, -1, drop = FALSE]
+  colSums((prev - curr)^2 / pmax(prev + curr, 1e-12)) / 2
 }
 
-# PySceneDetect ContentDetector score: mean of per-channel mean(|delta|).
+# PySceneDetect ContentDetector score: mean of per-channel mean(|delta|), with
+# hue, saturation and value all on a 0-255 scale.
 # ponytail: equal channel weights, no edge component (heavier; skip until measured need).
-# Hue wraps 0<->255 via pmin(d, 256-d) so red-near-0 and red-near-255 aren't far apart.
-hsv_content_score <- function(prev, curr) {
-  dh <- abs(as.vector(prev$h) - as.vector(curr$h))
-  dh <- pmin(dh, 256 - dh)
-  ds <- abs(as.vector(prev$s) - as.vector(curr$s))
-  dv <- abs(as.vector(prev$v) - as.vector(curr$v))
-  (mean(dh) + mean(ds) + mean(dv)) / 3
+hsv_scores <- function(r, g, b, n) {
+  v <- pmax.int(r, g, b)
+  delta <- v - pmin.int(r, g, b)
+  s <- 255 * delta / pmax.int(v, 1L)
+  h <- hue_degrees(r, g, b, v, delta) * (256 / 360)
+  np <- length(r) / n
+  first_frame <- seq_len(np)
+  last_frame <- np * (n - 1L) + first_frame
+  change <- function(x) abs(x[-first_frame] - x[-last_frame])
+  dh <- change(h)
+  # Hue is a circle: 0 and 256 are the same red.
+  total <- pmin.int(dh, 256 - dh) + change(s) + change(v)
+  dim(total) <- c(np, n - 1L)
+  colMeans(total) / 3
+}
+
+# Scores for frames saved as image files.
+score_files <- function(frames, method, bins, downsample) {
+  pixels <- map_images(frames, function(px) {
+    as.raw(rbind(px$r, px$g, px$b))
+  }, downsample = downsample, msg = "Reading frames")
+  failed <- vapply(pixels, is.null, logical(1))
+  if (all(failed)) cli::cli_abort("None of the frames could be read.")
+  good <- which(!failed)
+  pixels <- pixels[good[pmax(1L, findInterval(seq_along(pixels), good))]]
+
+  n <- length(pixels)
+  size <- lengths(pixels)
+  # A change of frame size is always a cut.
+  diffs <- rep(if (method == "histogram") 1 else 255, n - 1L)
+  first <- 1L
+  while (first < n) {
+    last <- min(n, first + 128L)
+    other <- which(size[first:last] != size[first])
+    if (length(other) > 0) last <- first + other[1] - 2L
+    if (last > first) {
+      diffs[first:(last - 1L)] <- score_block(unlist(pixels[first:last]),
+                                              last - first + 1L, method, bins)
+    }
+    first <- if (length(other) > 0) last + 1L else last
+  }
+  diffs
+}
+
+# Scores for a video, read straight from the file without saving images.
+score_video <- function(video_path, info, fps, method, bins = 16, downsample = 100) {
+  diffs <- list()
+  tail_frame <- raw(0)
+  cores <- resolve_cores(n = 128L)
+  stream_rgb(video_path, info$width, info$height, fps, downsample, function(bytes, n) {
+    size <- length(bytes) / n
+    block <- c(tail_frame, bytes)
+    n_block <- length(block) / size
+    # Neighbouring pieces share one frame, so no pair is skipped.
+    score_piece <- function(pairs) {
+      frames <- c(pairs, pairs[length(pairs)] + 1L)
+      bytes <- block[((frames[1] - 1) * size + 1):(frames[length(frames)] * size)]
+      score_block(bytes, length(frames), method, bins)
+    }
+    if (n_block > 1) {
+      pieces <- parallel::splitIndices(n_block - 1L, min(cores, ceiling(n_block / 32)))
+      scores <- if (length(pieces) > 1) {
+        parallel::mclapply(pieces, score_piece, mc.cores = cores)
+      } else {
+        lapply(pieces, score_piece)
+      }
+      diffs[[length(diffs) + 1L]] <<- unlist(scores)
+    }
+    tail_frame <<- bytes[((n - 1) * size + 1):(n * size)]
+  }, chunk = 128L * cores)
+  as.numeric(unlist(diffs))
 }
 
 # Adaptive cut selection from a score vector: a cut at position t when
@@ -517,32 +561,6 @@ adaptive_cuts <- function(diffs, adaptive_threshold, window, min_content_val) {
   as.integer(cuts)
 }
 
-# Assemble the shot tibble from cut positions (indices into diffs / frames).
-build_shots <- function(cuts, n, frames) {
-  if (length(cuts) == 0) {
-    shots <- tibble::tibble(
-      shot_id = 1L,
-      start_frame = 1L,
-      end_frame = n,
-      start_id = frames$id[1],
-      end_id = frames$id[n],
-      n_frames = n
-    )
-  } else {
-    shot_starts <- c(1, cuts + 1)
-    shot_ends <- c(cuts, n)
-    shots <- tibble::tibble(
-      shot_id = seq_along(shot_starts),
-      start_frame = as.integer(shot_starts),
-      end_frame = as.integer(shot_ends),
-      start_id = frames$id[shot_starts],
-      end_id = frames$id[shot_ends],
-      n_frames = as.integer(shot_ends - shot_starts + 1)
-    )
-  }
-  shots
-}
-
 #' Extract shots from video with timing
 #'
 #' Analyze a video file directly to detect shots and return timing information.
@@ -555,7 +573,9 @@ build_shots <- function(cuts, n, frames) {
 #' starts and ends in seconds, plus how long it lasts.
 #'
 #' @param video_path Path to video file.
-#' @param fps Frames per second to analyze. Higher = more accurate but slower. Default 2.
+#' @param fps Frames per second to analyze. Default 2. `NULL` analyzes every
+#'   frame, which finds many more of the cuts in fast-cut films; with ffmpeg
+#'   installed it takes about as long as `fps = 2`.
 #' @param method Shot-detection method: `"adaptive"` (default), `"content"`, or
 #'   `"histogram"` (pre-1.x behaviour). See [detect_shot_changes()].
 #' @param threshold Shot detection threshold (histogram & content methods). Higher = fewer cuts.
@@ -565,8 +585,8 @@ build_shots <- function(cuts, n, frames) {
 #' @param min_content_val Minimum absolute HSV score to cut (adaptive method). Default 15.
 #' @param min_scene_len Minimum gap between cuts, in analysis frames. By default the gap
 #'   is derived from `fps` (about 0.25 s) to suppress flash/strobe; set to 0 to disable.
-#' @param output_dir Directory for extracted frames. Default is a new temporary
-#'   directory for each call.
+#' @param output_dir Directory for the representative frames. Default is a new
+#'   temporary directory for each call.
 #' @param position Which frame to keep for each shot: `"first"`, `"middle"`,
 #'   or `"last"`. Default `"middle"`.
 #' @param prefix Filename prefix for extracted frames. Default `"frame"`. With
@@ -587,9 +607,7 @@ build_shots <- function(cuts, n, frames) {
 #'
 #'   - `n_frames`: Number of frames in shot.
 #'
-#'   - `frame_path`: Path to representative frame image.
-#'
-#'   To classify shot scale, pipe the result into [frame_classify_scale()].
+#'   - `local_path`: Path to representative frame image.
 #'
 #' @details
 #' The shot detection algorithm is forwarded to [detect_shot_changes()]; see
@@ -640,30 +658,32 @@ video_extract_shots <- function(video_path,
     return(result)
   }
 
-  # Get video info for timing calculations
-  video_info <- video_get_info(video_path)
-  video_fps <- video_info$fps[1]
-  duration <- video_info$duration[1]
-
-  cli::cli_alert_info("Video: {round(duration, 1)}s at {round(video_fps, 1)} fps")
-
-  # Extract frames at specified analysis fps
-  frames <- video_extract_frames_by_seconds(video_path, output_dir = output_dir,
-                                            fps = fps, prefix = prefix)
-
-  # Detect shot changes
+  if (!position %in% c("first", "middle", "last")) {
+    cli::cli_abort("{.arg position} must be {.val first}, {.val middle}, or {.val last}.")
+  }
   method <- match.arg(method)
+
+  info <- video_get_info(video_path)
+  duration <- info$duration
+  if (is.null(fps)) fps <- native_fps(info)
   # ponytail: derive a ~0.25 s flash/strobe guard from the analysis fps unless overridden.
-  min_scene_len <- if (is.null(min_scene_len)) max(1L, round(fps * 0.25)) else min_scene_len
-  shots <- detect_shot_changes(
-    frames,
-    method = method,
-    threshold = threshold,
-    adaptive_threshold = adaptive_threshold,
-    window = window,
-    min_content_val = min_content_val,
-    min_scene_len = min_scene_len
-  )
+  if (is.null(min_scene_len)) min_scene_len <- max(1L, round(fps * 0.25))
+
+  cli::cli_alert_info("Video: {round(duration, 1)}s at {round(info$fps, 1)} fps")
+  cli::cli_alert_info("Detecting shot boundaries ({method}) at {signif(fps, 4)} fps...")
+
+  use_ffmpeg <- nzchar(ffmpeg_path())
+  if (use_ffmpeg) {
+    diffs <- score_video(video_path, info, fps, method)
+    ids <- sprintf("%s_%06d", prefix, seq_len(length(diffs) + 1L))
+  } else {
+    frames <- video_extract_frames_by_seconds(video_path, output_dir = output_dir,
+                                              fps = fps, prefix = prefix)
+    diffs <- if (nrow(frames) > 1) score_files(frames, method, bins = 16, downsample = 100)
+    ids <- frames$id
+  }
+  shots <- find_shots(diffs, ids, method, threshold, adaptive_threshold, window,
+                      min_content_val, min_scene_len)
 
   # Calculate timing based on analysis fps
   # Each frame represents 1/fps seconds
@@ -678,9 +698,6 @@ video_extract_shots <- function(video_path,
   shots$duration <- shots$end_time - shots$start_time
 
   # Get representative frame for each shot
-  if (!position %in% c("first", "middle", "last")) {
-    cli::cli_abort("{.arg position} must be {.val first}, {.val middle}, or {.val last}.")
-  }
   frame_indices <- switch(
     position,
     "first" = shots$start_frame,
@@ -688,8 +705,19 @@ video_extract_shots <- function(video_path,
     "middle" = as.integer((shots$start_frame + shots$end_frame) / 2)
   )
 
-  # Get the representative frame's tl_frames data
-  shot_frames <- frames[frame_indices, ]
+  if (use_ffmpeg) {
+    # Only now fetch full-size images, one per shot.
+    all_found <- FALSE
+    paths <- collect_images(output_dir, prefix, "jpg", function(pattern) {
+      all_found <<- grab_frames(video_path, frame_indices, fps, sprintf(pattern, frame_indices),
+                                look_back = c(3 / native_fps(info), 10, 120))
+    })
+    if (!all_found) cli::cli_abort("Could not read every shot's frame from {.file {video_path}}.")
+    shot_frames <- load_frame_files(paths, same_size = TRUE)
+    shot_frames$video_source <- normalizePath(video_path, mustWork = FALSE)
+  } else {
+    shot_frames <- frames[frame_indices, ]
+  }
 
   # Combine representative frame's tl_frames columns with shot timing columns
   shot_cols <- shots[, c("shot_id", "start_time", "end_time", "duration",
@@ -703,142 +731,6 @@ video_extract_shots <- function(video_path,
   cli::cli_alert_success("Extracted {nrow(result)} shots with timing")
 
   result
-}
-
-.tl_model_cache <- new.env(parent = emptyenv())
-
-load_scale_bundle <- function() {
-  model_path <- system.file("models", "shot_scale_classical.rds",
-                            package = "tidylens")
-  if (!nzchar(model_path)) {
-    cli::cli_abort(
-      "Shot scale model not found in package installation.",
-      "i" = "Reinstall the package or run tools/train_shot_scale_classical.R"
-    )
-  }
-  fi <- file.info(model_path)
-  key <- paste(model_path, fi$mtime, fi$size, sep = "|")
-  if (exists(key, envir = .tl_model_cache, inherits = FALSE)) {
-    return(get(key, envir = .tl_model_cache, inherits = FALSE))
-  }
-  bundle <- readRDS(model_path)
-  assign(key, bundle, envir = .tl_model_cache)
-  bundle
-}
-
-#' Classify shot scale
-#'
-#' Classify the cinematographic shot scale of each frame using a classical
-#' Random Forest trained on engineered features. The classifier follows
-#' Canini, Benini & Leonardi (2011): it extracts interpretable, formula-based
-#' features — spectral residual saliency (Hou & Zhang, 2007), face coverage
-#' ratio, geometric and texture cues — and passes them to a Random Forest
-#' trained on the CineScale benchmark. Everything runs locally on the CPU. The
-#' face-coverage feature comes from libfacedetection, a small pretrained CNN;
-#' every other feature is formula-based.
-#'
-#' ## Accuracy
-#'
-#' On 13 CineScale films kept out of training (3,276 frames, equal numbers of
-#' each class), 64% of frames are classified correctly, against 33% for
-#' guessing. Recall is 88% for Long, 54% for Close and 51% for Medium, so treat
-#' single-frame labels with care and prefer film-level proportions.
-#'
-#' ## Shot Scale Categories
-#'
-#' The classifier assigns one of three broad shot scale categories:
-#'
-#' | Group | What's in Frame |
-#' |-------|-----------------|
-#' | Close | Face or detail fills the frame (ECU, CU, MCU) |
-#' | Medium | Waist to knees (MS, MLS) |
-#' | Long | Full body or landscape (LS, ELS) |
-#'
-#' @param tl_frames A tl_frames tibble.
-#'
-#' @return The input tibble with added columns:
-#'   - `shot_scale`: Broad shot scale group: Close, Medium, or Long.
-#'
-#'   - `shot_scale_confidence`: Random Forest class probability for the
-#'     predicted class (a value between 0 and 1).
-#'
-#' @references
-#' Canini, L., Benini, S., & Leonardi, R. (2013). Classifying cinematographic
-#' shot types. *Multimedia Tools and Applications*, 62(1), 51-73.
-#' \doi{10.1007/s11042-011-0916-9}
-#'
-#' Hou, X., & Zhang, L. (2007). Saliency detection: A spectral residual
-#' approach. *CVPR 2007*.
-#'
-#' Savardi, M., Kovacs, A.B., Signoroni, A., & Benini, S. (2021). CineScale:
-#' A dataset of cinematic shot scale in movies. *Data in Brief*, 36, 107002.
-#' \doi{10.1016/j.dib.2021.107002}
-#'
-#' @family classification
-#' @export
-frame_classify_scale <- function(tl_frames) {
-  validate_tl_frames(tl_frames)
-
-  if (!requireNamespace("ranger", quietly = TRUE)) {
-    cli::cli_abort("Package {.pkg ranger} is required for shot scale classification. Install with: install.packages('ranger')")
-  }
-
-  if (!requireNamespace("image.libfacedetection", quietly = TRUE)) {
-    cli::cli_warn(c(
-      "Package {.pkg image.libfacedetection} is not installed, so every frame is treated as having no faces.",
-      "i" = "Shot scale will be less accurate. Install with: install.packages('image.libfacedetection', repos = 'https://bnosac.r-universe.dev')"
-    ))
-  }
-
-  bundle <- load_scale_bundle()
-  n <- nrow(tl_frames)
-
-  # Extract features for every frame (cached decode, parallel when available),
-  # then predict in one batched ranger call instead of one call per frame.
-  results <- map_images(tl_frames, function(img) {
-    info <- magick::image_info(img)
-    extract_shot_scale_features(img, info)
-  }, downsample = 400, msg = "Classifying shot scales")
-
-  first <- NULL
-  for (r in results) if (!is.null(r)) { first <- r; break }
-  if (is.null(first)) {
-    tl_frames$shot_scale <- rep(NA_character_, n)
-    tl_frames$shot_scale_confidence <- rep(NA_real_, n)
-    return(tl_frames)
-  }
-  feature_names <- bundle$feature_names
-  if (is.null(feature_names)) feature_names <- names(first)
-
-  p <- length(feature_names)
-  feat_mat <- matrix(NA_real_, nrow = n, ncol = p,
-                     dimnames = list(NULL, feature_names))
-  for (i in seq_len(n)) {
-    r <- results[[i]]
-    if (is.null(r)) next
-    if (all(feature_names %in% names(r))) {
-      feat_mat[i, ] <- as.numeric(r[feature_names])
-    }
-  }
-
-  shot_scale <- rep(NA_character_, n)
-  shot_confidence <- rep(NA_real_, n)
-  ok <- stats::complete.cases(feat_mat)
-  if (any(ok)) {
-    pred_df <- as.data.frame(feat_mat[ok, , drop = FALSE])
-    names(pred_df) <- feature_names
-    probs <- predict(bundle$model, pred_df)$predictions
-    if (!is.null(dim(probs))) {
-      pred_idx <- max.col(probs, ties.method = "first")
-      ok_idx <- which(ok)
-      shot_scale[ok_idx] <- colnames(probs)[pred_idx]
-      shot_confidence[ok_idx] <- as.numeric(probs[cbind(seq_along(pred_idx), pred_idx)])
-    }
-  }
-
-  tl_frames$shot_scale <- shot_scale
-  tl_frames$shot_scale_confidence <- shot_confidence
-  tl_frames
 }
 
 #' Extract keyframes (I-frames) from a video
@@ -867,13 +759,9 @@ frame_classify_scale <- function(tl_frames) {
 #' @return A `tl_frames` tibble of keyframes with `video_source` column.
 #'
 #' @details
-#' Uses [av::av_encode_video()] with the ffmpeg `select=eq(pict_type,I)` filter
-#' to pull only I-frames from the video stream. No shot detection is
-#' performed. If the `av` path cannot write an image sequence, falls back to
-#' `system2("ffmpeg", ...)`.
-#'
-#' @references
-#' ffmpeg select filter: <https://ffmpeg.org/ffmpeg-filters.html#select>
+#' With ffmpeg installed, only the I-frames are decoded, which is much faster
+#' than reading the whole video. Otherwise [av::av_encode_video()] decodes
+#' everything and keeps the I-frames. No shot detection is performed.
 #'
 #' @family video
 #' @export
@@ -885,12 +773,6 @@ video_extract_keyframes <- function(video_path,
                                      output_dir = tempfile("tidylens_"),
                                      format = "jpg",
                                      prefix = "keyframe") {
-  if (!requireNamespace("av", quietly = TRUE)) {
-    cli::cli_abort(
-      "Package {.pkg av} is required. Install with: install.packages('av')"
-    )
-  }
-
   # Handle multiple videos
   if (length(video_path) > 1) {
     all_kf <- lapply(seq_along(video_path), function(i) {
@@ -906,53 +788,19 @@ video_extract_keyframes <- function(video_path,
     return(result)
   }
 
-  if (!file.exists(video_path)) {
-    cli::cli_abort("Video file not found: {.file {video_path}}")
-  }
-
-  if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
-
-  video_source_path <- normalizePath(video_path, mustWork = FALSE)
-  out_pattern <- file.path(output_dir, sprintf("%s_%%06d.%s", prefix, format))
-  unlink(list.files(output_dir, pattern = sprintf("^%s_.*\\.%s$", prefix, format),
-                    full.names = TRUE))
+  video_get_info(video_path)  # stops early if this is not a readable video
 
   cli::cli_alert_info("Extracting keyframes (I-frames) from {basename(video_path)}...")
 
-  # Primary path: av_encode_video with the select filter. av uses its own
-  # bundled ffmpeg libs, so this works even when system ffmpeg is missing/broken.
-  extracted <- tryCatch({
-    av::av_encode_video(video_path, output = out_pattern,
-                        vfilter = "select='eq(pict_type,I)'", verbose = FALSE)
-    list.files(output_dir, pattern = sprintf("^%s_.*\\.%s$", prefix, format),
-              full.names = TRUE)
-  }, error = function(e) NULL)
-
-  # Fallback: system2 ffmpeg if av produced nothing and ffmpeg is available.
-  if (is.null(extracted) || length(extracted) == 0) {
-    ff <- Sys.which("ffmpeg")
-    if (nzchar(ff)) {
-      args <- c("-y", "-i", video_path, "-vf", "select=eq(pict_type,I)",
-                 "-vsync", "vfr", "-q:v", "2", out_pattern)
-      tryCatch(system2(ff, args, stdout = FALSE, stderr = FALSE),
-               error = function(e) NULL)
-      extracted <- list.files(output_dir,
-                              pattern = sprintf("^%s_.*\\.%s$", prefix, format),
-                              full.names = TRUE)
-    }
-  }
-
-  if (is.null(extracted) || length(extracted) == 0) {
+  extracted <- write_keyframes(video_path, output_dir, prefix, format)
+  if (length(extracted) == 0) {
     cli::cli_warn("No keyframes extracted from {basename(video_path)}.")
     return(load_frame_files(character(0)))
   }
 
-  # Sort by numeric suffix so frames are in temporal order.
-  extracted <- sort(extracted)
-
   cli::cli_alert_success("Extracted {length(extracted)} keyframes")
 
-  result <- load_frame_files(extracted)
-  result$video_source <- video_source_path
+  result <- load_frame_files(extracted, same_size = TRUE)
+  result$video_source <- normalizePath(video_path, mustWork = FALSE)
   result
 }
