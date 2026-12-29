@@ -14,7 +14,9 @@ frame_extract_rule_of_thirds(tl_frames, downsample = 200)
 \value{
 The input tibble with added column:
 \itemize{
-\item \code{rule_of_thirds}: Score indicating adherence to rule of thirds (0-1).
+\item \code{rule_of_thirds}: Edge strength in the 5 x 5 pixels around the four
+points where the third lines cross, relative to the whole image. 0.5 =
+the same as the image average; 1 = at least twice the average.
 }
 }
 \description{

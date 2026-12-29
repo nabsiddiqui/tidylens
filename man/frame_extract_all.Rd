@@ -47,7 +47,8 @@ frame_extract_all(
 Default 0.5.}
 
 \item{include_color_hist}{Add the \code{color_hist} list column from
-\code{\link[=frame_extract_color_histogram]{frame_extract_color_histogram()}}? Default \code{FALSE}.}
+\code{\link[=frame_extract_color_histogram]{frame_extract_color_histogram()}}? Default \code{FALSE}. It is computed at this
+function's \code{downsample} (200), not that function's default of 100.}
 
 \item{histogram_bins}{Bins per channel for \code{color_hist}. Default 16.}
 

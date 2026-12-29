@@ -6,7 +6,7 @@
 \usage{
 video_extract_shots(
   video_path,
-  fps = 2,
+  fps = NULL,
   method = c("adaptive", "content", "histogram"),
   threshold = NULL,
   adaptive_threshold = 3,
@@ -21,9 +21,10 @@ video_extract_shots(
 \arguments{
 \item{video_path}{Path to video file.}
 
-\item{fps}{Frames per second to analyze. Default 2. \code{NULL} analyzes every
-frame, which finds many more of the cuts in fast-cut films; with ffmpeg
-installed it takes about as long as \code{fps = 2}.}
+\item{fps}{Frames per second to analyze. The default, \code{NULL}, analyzes every
+frame, so cuts are placed on the exact frame and short shots are not missed.
+A low number such as 2 is only a little faster and misses many cuts in
+fast-cut films.}
 
 \item{method}{Shot-detection method: \code{"adaptive"} (default), \code{"content"}, or
 \code{"histogram"} (pre-1.x behaviour). See \code{\link[=detect_shot_changes]{detect_shot_changes()}}.}

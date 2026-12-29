@@ -7,6 +7,8 @@
 #'   returns an empty `tl_frames` tibble. Nonexistent paths are dropped.
 #' @param same_size The files all come from one video, so read the dimensions
 #'   from the first one only.
+#' @param pixel_aspect Width of a pixel relative to its height, see
+#'   `pixel_aspect()`.
 #'
 #' @return A tibble of class `tl_frames` with columns:
 #'   - `id`: Filename without extension.
@@ -23,7 +25,7 @@
 #'
 #' @keywords internal
 #' @noRd
-load_frame_files <- function(paths, same_size = FALSE) {
+load_frame_files <- function(paths, same_size = FALSE, pixel_aspect = 1) {
   if (length(paths) == 0) {
     tbl <- tibble::tibble(
       id = character(),
@@ -67,7 +69,7 @@ load_frame_files <- function(paths, same_size = FALSE) {
   tbl$width <- vapply(infos, `[[`, integer(1), "width")
   tbl$height <- vapply(infos, `[[`, integer(1), "height")
   tbl$format <- vapply(infos, `[[`, character(1), "format")
-  tbl$aspect_ratio <- tbl$width / tbl$height
+  tbl$aspect_ratio <- tbl$width / tbl$height * pixel_aspect
   tbl$file_size_bytes <- as.integer(file.size(tbl$local_path))
 
   class(tbl) <- c("tl_frames", class(tbl))

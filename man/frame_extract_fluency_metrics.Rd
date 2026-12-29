@@ -14,14 +14,18 @@ frame_extract_fluency_metrics(tl_frames, downsample = 200)
 \value{
 The input tibble with added columns:
 \itemize{
-\item \code{simplicity}: Image simplicity (lower entropy = simpler).
-\item \code{symmetry_h}: Horizontal symmetry score.
-\item \code{symmetry_v}: Vertical symmetry score.
-\item \code{balance}: Visual balance score.
+\item \code{simplicity}: 1 - (entropy of the gray histogram) / 8. 1 = one flat tone.
+\item \code{symmetry_h}: Left-right symmetry: 1 - the mean gray difference between
+the left half and the mirrored right half. 1 = perfect mirror image.
+\item \code{symmetry_v}: The same for the top and bottom halves.
+\item \code{balance}: 1 - 4 x the variance of the four quadrants' mean brightness,
+at least 0. 1 = equally bright quadrants.
 }
 }
 \description{
-Compute processing fluency metrics based on imagefluency package methodology.
+Simple measures of how easy an image is to take in. The ideas come from
+processing-fluency research and the imagefluency package, but the formulas
+are tidylens's own, so the values cannot be compared with imagefluency's.
 }
 \seealso{
 Other fluency: 

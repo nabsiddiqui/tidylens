@@ -29,7 +29,8 @@
 #' @param center_ratio Size of the center region for center-bias features.
 #'   Default 0.5.
 #' @param include_color_hist Add the `color_hist` list column from
-#'   [frame_extract_color_histogram()]? Default `FALSE`.
+#'   [frame_extract_color_histogram()]? Default `FALSE`. It is computed at this
+#'   function's `downsample` (200), not that function's default of 100.
 #' @param histogram_bins Bins per channel for `color_hist`. Default 16.
 #' @param cores Worker processes (`NULL` = automatic).
 #'

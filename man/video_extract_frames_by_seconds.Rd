@@ -41,6 +41,14 @@ A tl_frames tibble of extracted frames with additional column:
 Extract frames from a video file at a regular interval. Returns a tl_frames
 tibble with a \code{video_source} column tracking the original video.
 }
+\details{
+Each frame comes from the middle of its interval. With \code{every = 5} the frames
+are from about 2.5, 7.5, 12.5, ... seconds, so frame \code{i} was on screen at
+\code{(i - 0.5) * every} seconds.
+
+\code{aspect_ratio} is the shape of the picture as shown on screen. For video with
+non-square pixels, such as DVDs, it differs from \code{width / height}.
+}
 \examples{
 \dontrun{
 # Extract one frame every 5 seconds

@@ -30,7 +30,8 @@ glcm_tables <- function(levels) {
 compute_glcm <- function(px, levels = 32, dx = 1, dy = 0) {
   px <- as_px(px)
   nr <- px$nr; nc <- px$nc
-  level <- as.integer(0:255 / 256 * (levels - 0.001))
+  # Equal-width groups: with 32 levels, 0-7 is the first and 248-255 the last.
+  level <- as.integer((0:255 * levels) %/% 256)
   q <- matrix(level[px$gray + 1L], nr, nc)
   i_lo <- max(1, 1 - dy); i_hi <- min(nr, nr - dy)
   j_lo <- max(1, 1 - dx); j_hi <- min(nc, nc - dx)

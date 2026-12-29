@@ -9,17 +9,20 @@ frame_extract_center_bias(tl_frames, center_ratio = 0.5, downsample = 200)
 \arguments{
 \item{tl_frames}{A tl_frames tibble.}
 
-\item{center_ratio}{Size of center region relative to image. Default 0.5 (central 50\%).}
+\item{center_ratio}{Width and height of the center region relative to the
+image. Default 0.5, which covers a quarter of the area.}
 
 \item{downsample}{Maximum side length for analysis. Default 200.}
 }
 \value{
 The input tibble with added columns:
 \itemize{
-\item \code{center_bias}: Ratio of center activity to peripheral activity (>1 = center-weighted).
+\item \code{center_bias}: Mean gradient in the center divided by the mean gradient
+outside it (>1 = center-weighted). Can be extreme when the surroundings
+are almost flat, for example in a nearly black frame.
 \item \code{center_brightness}: Mean brightness in center region.
 \item \code{peripheral_brightness}: Mean brightness in peripheral region.
-\item \code{center_salience}: Center gradient magnitude vs peripheral.
+\item \code{center_salience}: Mean gradient in the center region.
 }
 }
 \description{

@@ -115,9 +115,11 @@ compute_color_mode <- function(px, n_bins = 32) {
   freq_table <- tabulate(bin_id + 1)
   mode_idx <- which.max(freq_table)
   mode_bin <- mode_idx - 1L
-  mode_r <- (mode_bin %% n_bins + 0.5) * bin_size / 255
-  mode_g <- (floor(mode_bin / n_bins) %% n_bins + 0.5) * bin_size / 255
-  mode_b <- (floor(mode_bin / (n_bins * n_bins)) + 0.5) * bin_size / 255
+  # Middle of the 0-255 values that fall in a bin.
+  middle <- function(k) (mean(which(level == k)) - 1) / 255
+  mode_r <- middle(mode_bin %% n_bins)
+  mode_g <- middle(floor(mode_bin / n_bins) %% n_bins)
+  mode_b <- middle(floor(mode_bin / (n_bins * n_bins)))
   list(
     mode_r = mode_r,
     mode_g = mode_g,
@@ -140,8 +142,8 @@ compute_hue_histogram <- function(px, n_bins = 12) {
       dominant_hue = NA_real_,
       dominant_hue_name = "gray",
       dominant_hue_proportion = NA_real_,
-      hue_entropy = 0,
-      hue_concentration = 1
+      hue_entropy = NA_real_,
+      hue_concentration = NA_real_
     ))
   }
 
@@ -196,7 +198,8 @@ compute_color_moments <- function(px) {
 
 #' Extract brightness from images
 #'
-#' Compute overall image brightness (mean pixel intensity).
+#' Compute overall image brightness (mean pixel intensity). Gray values are
+#' Rec. 709 luma: 0.2127 R + 0.7152 G + 0.0722 B.
 #'
 #' @param tl_frames A tl_frames tibble.
 #' @param downsample Maximum side length for analysis. Default 200.
@@ -381,9 +384,16 @@ frame_extract_color_mode <- function(tl_frames, n_bins = 32, downsample = 200) {
 #' @return The input tibble with added columns:
 #'   - `dominant_hue`: Most frequent hue bin center (0-360 degrees).
 #'   - `dominant_hue_name`: Color name for dominant hue.
-#'   - `dominant_hue_proportion`: Proportion of pixels in dominant hue bin.
+#'   - `dominant_hue_proportion`: Share of the colored pixels in the dominant bin.
 #'   - `hue_entropy`: Shannon entropy of hue distribution (higher = more varied).
 #'   - `hue_concentration`: Opposite of entropy (higher = more uniform hue).
+#'
+#' @details
+#' Only colored pixels count: saturation and value must both exceed 0.1. A frame
+#' with fewer than 10 of them, such as a black-and-white one, is named `"gray"`
+#' and gets `NA` in the other columns.
+#'
+#' Bins start at 0 degrees, so "red" covers 0-30 and "rose" covers 330-360.
 #'
 #' @family color
 #' @export

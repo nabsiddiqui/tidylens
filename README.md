@@ -75,10 +75,10 @@ shots <- video_extract_shots("movie.mp4")
 # columns include: shot_id, start_time, end_time, duration
 ```
 
-For films with fast cutting, analyze every frame. It finds many more cuts and, with ffmpeg, takes only a little longer:
+Every frame is analyzed, so each cut is placed on its exact frame. It looks for abrupt cuts; a fade or dissolve between two shots usually does not count as one. For a quicker, rougher pass that misses many cuts, sample fewer frames:
 
 ```r
-shots <- video_extract_shots("movie.mp4", fps = NULL)
+shots <- video_extract_shots("movie.mp4", fps = 2)
 ```
 
 `video_extract_shots()` detects shot boundaries and returns one representative frame per shot. Shot rows carry `duration`, `start_time`, and `end_time` for downstream pacing analysis you do yourself.

@@ -26,6 +26,14 @@ NULL
 #' @return A tl_frames tibble of extracted frames with additional column:
 #'   - `video_source`: Path to the original video file.
 #'
+#' @details
+#' Each frame comes from the middle of its interval. With `every = 5` the frames
+#' are from about 2.5, 7.5, 12.5, ... seconds, so frame `i` was on screen at
+#' `(i - 0.5) * every` seconds.
+#'
+#' `aspect_ratio` is the shape of the picture as shown on screen. For video with
+#' non-square pixels, such as DVDs, it differs from `width / height`.
+#'
 #' @family video
 #' @export
 #' @examples
@@ -85,8 +93,12 @@ video_extract_frames_by_seconds <- function(video_path,
   paths <- NULL
   # Jumping from frame to frame beats decoding everything once they are at
   # least 5 seconds apart. Both ways give identical files.
-  if (fps <= 1 / 5 && nzchar(ffmpeg_path())) {
-    index <- seq_len(max(1, round(video_stream_seconds(info) * fps)))
+  # The number of frames must be certain: with an uneven frame rate or a longer
+  # sound track the two lengths disagree, and a full pass has to count. The same
+  # goes for a length so close to a rounding point that either count could be right.
+  count <- round(c(video_stream_seconds(info), info$duration) * fps + c(-0.1, 0.1))
+  if (fps <= 1 / 5 && count[1] == count[2] && nzchar(ffmpeg_path())) {
+    index <- seq_len(max(1, count[1]))
     all_found <- FALSE
     paths <- collect_images(output_dir, prefix, format, function(pattern) {
       all_found <<- grab_frames(video_path, index, fps, sprintf(pattern, index),
@@ -99,7 +111,7 @@ video_extract_frames_by_seconds <- function(video_path,
 
   cli::cli_alert_success("Extracted {length(paths)} frames")
 
-  result <- load_frame_files(paths, same_size = TRUE)
+  result <- load_frame_files(paths, same_size = TRUE, pixel_aspect = pixel_aspect(video_path))
   result$video_source <- normalizePath(video_path, mustWork = FALSE)
   
   result
@@ -286,15 +298,18 @@ video_extract_frames_evenly <- function(video_path,
                                 format = "jpg") {
   info <- video_get_info(video_path)
 
-  # Calculate fps to match approximately n frames
-  fps_needed <- n / info$duration
+  sample_at <- function(fps) {
+    video_extract_frames_by_seconds(video_path, output_dir = output_dir,
+                                    fps = fps, format = format)
+  }
 
-  frames <- video_extract_frames_by_seconds(
-    video_path,
-    output_dir = output_dir,
-    fps = fps_needed,
-    format = format
-  )
+  # Calculate fps to match approximately n frames
+  fps_needed <- n / video_stream_seconds(info)
+  frames <- sample_at(fps_needed)
+  # The picture was shorter than the file says: sample densely enough for n.
+  if (nrow(frames) > 0 && nrow(frames) < n) {
+    frames <- sample_at(fps_needed * n / (nrow(frames) - 0.5))
+  }
 
   # Select exact n frames if we got more
   if (nrow(frames) > n) {
@@ -345,15 +360,22 @@ video_extract_frames_evenly <- function(video_path,
 #' - `"histogram"` (original): normalised RGB color histograms compared with
 #'   a chi-squared distance; a cut is reported wherever the distance exceeds
 #'   `threshold`. Reproduces the pre-1.x default bit-for-bit.
-#' - `"content"`: HSV mean absolute pixel distance (the PySceneDetect
-#'   ContentDetector score); cut where `score >= threshold`. Scores are on
-#'   the 0-255 scale, so `threshold` here is independent of the histogram scale.
+#' - `"content"`: HSV mean absolute pixel distance, adapted from the
+#'   PySceneDetect ContentDetector score; cut where `score >= threshold`. Scores
+#'   are on the 0-255 scale, so `threshold` here is independent of the histogram
+#'   scale. Two things differ from PySceneDetect: hue is on the same 0-255 scale
+#'   as saturation and value (there it is 0-179), and hue differences go the
+#'   short way around the color circle. Scores are therefore close to
+#'   PySceneDetect's but not equal.
 #' - `"adaptive"` (default): same HSV score, but the threshold is not fixed.
 #'   For each frame `t`, `ratio = score_t / mean(score over +/- window frames,
 #'   excluding t)`. A cut is reported when `ratio >= adaptive_threshold`
 #'   *and* `score_t >= min_content_val`. Self-calibrates to local pacing, so
 #'   it suppresses false cuts from fast camera motion / lighting flicker that
 #'   a single global threshold cannot.
+#'
+#' All three look for abrupt cuts. A fade or dissolve changes the picture a little
+#' at a time, so the shots on either side of it are usually reported as one.
 #'
 #' `min_scene_len` (frames) suppresses cuts closer than this to the previous
 #' accepted cut — a flash/strobe guard. Set to 0 to disable.
@@ -404,6 +426,8 @@ find_shots <- function(diffs, ids, method, threshold, adaptive_threshold, window
 
   if (method == "adaptive") {
     cuts <- adaptive_cuts(diffs, adaptive_threshold, window, min_content_val)
+  } else if (method == "content") {
+    cuts <- which(diffs >= threshold)
   } else {
     cuts <- which(diffs > threshold)
   }
@@ -464,8 +488,8 @@ histogram_scores <- function(r, g, b, n, bins) {
   colSums((prev - curr)^2 / pmax(prev + curr, 1e-12)) / 2
 }
 
-# PySceneDetect ContentDetector score: mean of per-channel mean(|delta|), with
-# hue, saturation and value all on a 0-255 scale.
+# Adapted from the PySceneDetect ContentDetector score: mean of per-channel
+# mean(|delta|), with hue, saturation and value all on a 0-255 scale.
 # ponytail: equal channel weights, no edge component (heavier; skip until measured need).
 hsv_scores <- function(r, g, b, n) {
   v <- pmax.int(r, g, b)
@@ -556,7 +580,8 @@ adaptive_cuts <- function(diffs, adaptive_threshold, window, min_content_val) {
   n_nb <- hi - lo
   sum_nb <- (prefix[hi + 1L] - prefix[lo]) - diffs
   mu <- ifelse(n_nb > 0, sum_nb / pmax(n_nb, 1L), 0)
-  ratio <- ifelse(abs(mu) < 1e-9, 255.0, pmin(diffs / ifelse(mu == 0, 1, mu), 255.0))
+  # The prefix sums leave rounding errors, so a still picture is not exactly 0.
+  ratio <- ifelse(abs(mu) < 1e-6, 255.0, pmin(diffs / ifelse(mu == 0, 1, mu), 255.0))
   cuts <- idx[diffs >= min_content_val & n_nb > 0 & ratio >= adaptive_threshold]
   as.integer(cuts)
 }
@@ -573,9 +598,10 @@ adaptive_cuts <- function(diffs, adaptive_threshold, window, min_content_val) {
 #' starts and ends in seconds, plus how long it lasts.
 #'
 #' @param video_path Path to video file.
-#' @param fps Frames per second to analyze. Default 2. `NULL` analyzes every
-#'   frame, which finds many more of the cuts in fast-cut films; with ffmpeg
-#'   installed it takes about as long as `fps = 2`.
+#' @param fps Frames per second to analyze. The default, `NULL`, analyzes every
+#'   frame, so cuts are placed on the exact frame and short shots are not missed.
+#'   A low number such as 2 is only a little faster and misses many cuts in
+#'   fast-cut films.
 #' @param method Shot-detection method: `"adaptive"` (default), `"content"`, or
 #'   `"histogram"` (pre-1.x behaviour). See [detect_shot_changes()].
 #' @param threshold Shot detection threshold (histogram & content methods). Higher = fewer cuts.
@@ -623,7 +649,7 @@ adaptive_cuts <- function(diffs, adaptive_threshold, window, min_content_val) {
 #' @family video
 #' @export
 video_extract_shots <- function(video_path,
-                                fps = 2,
+                                fps = NULL,
                                 method = c("adaptive", "content", "histogram"),
                                 threshold = NULL,
                                 adaptive_threshold = 3.0,
@@ -672,16 +698,8 @@ video_extract_shots <- function(video_path,
   cli::cli_alert_info("Video: {round(duration, 1)}s at {round(info$fps, 1)} fps")
   cli::cli_alert_info("Detecting shot boundaries ({method}) at {signif(fps, 4)} fps...")
 
-  use_ffmpeg <- nzchar(ffmpeg_path())
-  if (use_ffmpeg) {
-    diffs <- score_video(video_path, info, fps, method)
-    ids <- sprintf("%s_%06d", prefix, seq_len(length(diffs) + 1L))
-  } else {
-    frames <- video_extract_frames_by_seconds(video_path, output_dir = output_dir,
-                                              fps = fps, prefix = prefix)
-    diffs <- if (nrow(frames) > 1) score_files(frames, method, bins = 16, downsample = 100)
-    ids <- frames$id
-  }
+  diffs <- score_video(video_path, info, fps, method)
+  ids <- sprintf("%s_%06d", prefix, seq_len(length(diffs) + 1L))
   shots <- find_shots(diffs, ids, method, threshold, adaptive_threshold, window,
                       min_content_val, min_scene_len)
 
@@ -705,19 +723,20 @@ video_extract_shots <- function(video_path,
     "middle" = as.integer((shots$start_frame + shots$end_frame) / 2)
   )
 
-  if (use_ffmpeg) {
-    # Only now fetch full-size images, one per shot.
-    all_found <- FALSE
-    paths <- collect_images(output_dir, prefix, "jpg", function(pattern) {
-      all_found <<- grab_frames(video_path, frame_indices, fps, sprintf(pattern, frame_indices),
-                                look_back = c(3 / native_fps(info), 10, 120))
-    })
-    if (!all_found) cli::cli_abort("Could not read every shot's frame from {.file {video_path}}.")
-    shot_frames <- load_frame_files(paths, same_size = TRUE)
-    shot_frames$video_source <- normalizePath(video_path, mustWork = FALSE)
-  } else {
-    shot_frames <- frames[frame_indices, ]
-  }
+  # Only now fetch full-size images, one per shot.
+  all_found <- FALSE
+  paths <- collect_images(output_dir, prefix, "jpg", function(pattern) {
+    all_found <<- if (nzchar(ffmpeg_path())) {
+      grab_frames(video_path, frame_indices, fps, sprintf(pattern, frame_indices),
+                  look_back = c(3 / native_fps(info), 10, 120))
+    } else {
+      av_grab_frames(video_path, frame_indices, fps, pattern, "jpg")
+    }
+  })
+  if (!all_found) cli::cli_abort("Could not read every shot's frame from {.file {video_path}}.")
+  shot_frames <- load_frame_files(paths, same_size = TRUE,
+                                  pixel_aspect = pixel_aspect(video_path))
+  shot_frames$video_source <- normalizePath(video_path, mustWork = FALSE)
 
   # Combine representative frame's tl_frames columns with shot timing columns
   shot_cols <- shots[, c("shot_id", "start_time", "end_time", "duration",
@@ -800,7 +819,7 @@ video_extract_keyframes <- function(video_path,
 
   cli::cli_alert_success("Extracted {length(extracted)} keyframes")
 
-  result <- load_frame_files(extracted, same_size = TRUE)
+  result <- load_frame_files(extracted, same_size = TRUE, pixel_aspect = pixel_aspect(video_path))
   result$video_source <- normalizePath(video_path, mustWork = FALSE)
   result
 }

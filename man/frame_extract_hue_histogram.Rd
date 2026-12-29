@@ -18,13 +18,20 @@ The input tibble with added columns:
 \itemize{
 \item \code{dominant_hue}: Most frequent hue bin center (0-360 degrees).
 \item \code{dominant_hue_name}: Color name for dominant hue.
-\item \code{dominant_hue_proportion}: Proportion of pixels in dominant hue bin.
+\item \code{dominant_hue_proportion}: Share of the colored pixels in the dominant bin.
 \item \code{hue_entropy}: Shannon entropy of hue distribution (higher = more varied).
 \item \code{hue_concentration}: Opposite of entropy (higher = more uniform hue).
 }
 }
 \description{
 Compute hue distribution and statistics from HSV color space.
+}
+\details{
+Only colored pixels count: saturation and value must both exceed 0.1. A frame
+with fewer than 10 of them, such as a black-and-white one, is named \code{"gray"}
+and gets \code{NA} in the other columns.
+
+Bins start at 0 degrees, so "red" covers 0-30 and "rose" covers 330-360.
 }
 \seealso{
 Other color: 

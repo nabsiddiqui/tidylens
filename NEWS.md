@@ -1,3 +1,57 @@
+# tidylens 4.2.0
+
+Every feature was recalculated independently in Python, and frame and shot times
+were checked on videos whose cuts and frame numbers are known.
+
+## Changed
+
+* `video_extract_shots()` analyzes every frame by default (`fps = NULL`) instead
+  of 2 per second. In a fast-cut trailer that finds 9 cuts instead of 3, each on
+  its exact frame. `start_frame`, `end_frame`, and `n_frames` therefore count
+  the film's own frames. Use `fps = 2` for the old behaviour.
+* Without ffmpeg, frame and shot times are now the same as with it. `av` used to
+  ignore time stamps, which put times off by many seconds in films with an uneven
+  frame rate or a picture that starts after the sound. Shot detection also no
+  longer saves every analyzed frame as an image, but it needs temporary disk
+  space: up to about 2 GB for each hour of film.
+* Without ffmpeg, a damaged film gives the frames before the damage and a
+  warning instead of an error.
+
+## Fixed (output values change)
+
+* `frame_extract_glcm()` grouped gray values unevenly: with 32 levels the darkest
+  group held 9 values and the brightest 7, instead of 8 each. On film frames the
+  typical change is under 1%, but nearly black frames can change a lot.
+* `frame_extract_rule_of_thirds()` looked up to one pixel too far up and left.
+* `frame_extract_color_mode()` returned a color half a level too bright, and
+  failed on white frames with `n_bins = 256`.
+* `frame_extract_hue_histogram()` gives `NA` for `hue_entropy` and
+  `hue_concentration` when a frame has no color. It used to report 0 and 1, as if
+  a black-and-white frame had a single strong hue.
+* `aspect_ratio` is the shape shown on screen. It was wrong for DVDs and other
+  video with non-square pixels.
+* `method = "content"` counts a score equal to the threshold as a cut, as
+  documented.
+
+## Fixed (wrong or missing frames)
+
+* `video_extract_frames_by_seconds()` with frames 5 or more seconds apart could
+  leave out the end of a film with an uneven frame rate.
+* `video_extract_frames_evenly()` returned fewer than `n` frames when the sound
+  was longer than the picture.
+* `video_extract_shots(position = "first")` failed when the picture started later
+  than the sound.
+* `frame_extract_center_bias(center_ratio = 1)` no longer fails.
+
+## Documentation
+
+* Extracted frames come from the middle of each interval: with `every = 5`, from
+  about 2.5, 7.5, ... seconds.
+* Formulas are given for the fluency, rule of thirds, and complexity scores, and
+  the differences from PySceneDetect and imagefluency are stated.
+* Shot detection finds abrupt cuts. The help now says that fades and dissolves
+  are usually missed.
+
 # tidylens 4.1.0
 
 ## Faster

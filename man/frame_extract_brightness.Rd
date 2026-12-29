@@ -21,7 +21,8 @@ The input tibble with added columns:
 }
 }
 \description{
-Compute overall image brightness (mean pixel intensity).
+Compute overall image brightness (mean pixel intensity). Gray values are
+Rec. 709 luma: 0.2127 R + 0.7152 G + 0.0722 B.
 }
 \examples{
 \dontrun{

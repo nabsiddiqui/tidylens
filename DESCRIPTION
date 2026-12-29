@@ -1,6 +1,6 @@
 Package: tidylens
 Title: Classical Film-Frame Analysis in R
-Version: 4.1.0
+Version: 4.2.0
 Author: Nabeel Siddiqui [aut, cre]
 Maintainer: Nabeel Siddiqui <nabeel@example.com>
 Description: A tidy, pipeable toolkit for classical film-frame analysis in R.
@@ -27,8 +27,8 @@ Suggests:
     testthat (>= 3.0.0),
     knitr,
     rmarkdown
-SystemRequirements: ffmpeg (optional, for faster and more accurate video
-    reading)
+SystemRequirements: ffmpeg (optional, for faster video reading and sharper
+    frames)
 Config/testthat/edition: 3
 VignetteBuilder: knitr
 URL: https://github.com/nabsiddiqui/tidylens

@@ -51,6 +51,114 @@ test_that("shots are found on every frame and return the right images", {
   expect_equal(checksum(shots), checksum(all_frames)[c(15, 45, 75, 105)])
 })
 
+# Run ffmpeg on a video and return the path of the new one.
+remake <- function(video, before = character(), after) {
+  out <- tempfile(fileext = ".mp4")
+  system2(Sys.which("ffmpeg"), c("-nostdin -v error -y", before, "-i", shQuote(video),
+                                 after, shQuote(out)))
+  out
+}
+
+# Sound from 0 seconds, with the picture starting `delay` seconds later.
+with_sound <- function(video, sound_seconds, delay = 0) {
+  remake(video, c("-f lavfi -t", sound_seconds, "-i sine -itsoffset", delay),
+         "-map 1:v -map 0:a -c:v copy -c:a aac")
+}
+
+test_that("a film with an uneven frame rate keeps its ending", {
+  skip_if_not_installed("av")
+  skip_if_not(has_ffmpeg())
+  # Drop two of every three frames in the first 15 of 24 seconds.
+  v <- remake(cut_video(), after = c(
+    "-vf", shQuote("select='if(lt(t,15),not(mod(n,3)),1)'"), "-fps_mode vfr -c:v libx264"
+  ))
+  skip_if_not(file.exists(v))
+  sparse <- quiet(video_extract_frames_by_seconds(v, every = 5))
+  full <- tidylens:::write_frames(v, tempfile(), "f", "jpg", 1 / 5)
+  expect_equal(nrow(sparse), 5L)
+  expect_equal(checksum(sparse), unname(tools::md5sum(full)))
+
+})
+
+test_that("av and ffmpeg give the same frames, times, and shapes", {
+  skip_if_not_installed("av")
+  skip_if_not(has_ffmpeg())
+  plain <- cut_video()
+  uneven <- remake(plain, after = c(
+    "-vf", shQuote("select='if(lt(t,15),not(mod(n,3)),1)'"), "-fps_mode vfr -c:v libx264"
+  ))
+  late <- with_sound(plain, sound_seconds = 26, delay = 1.6)
+  wide <- remake(plain, after = "-vf setsar=32/27 -c:v libx264")
+  # Characters that mean something in a filter.
+  odd <- file.path(tempfile("it's [a], 100%;"), "a film's, [cut].mp4")
+  dir.create(dirname(odd))
+  file.copy(plain, odd)
+
+  for (v in c(plain, uneven, late, wide, odd)) {
+    skip_if_not(file.exists(v))
+    runs <- lapply(c(TRUE, FALSE), function(use) {
+      old <- options(tidylens.ffmpeg = use)
+      on.exit(options(old))
+      list(
+        shots = frame_extract_brightness(quiet(video_extract_shots(v))),
+        frames = frame_extract_brightness(quiet(video_extract_frames_by_seconds(v, every = 5)))
+      )
+    })
+    a <- runs[[1]]
+    b <- runs[[2]]
+    expect_equal(nrow(a$shots), 4L)
+    expect_equal(b$shots$start_time, a$shots$start_time)
+    expect_equal(b$shots$end_time, a$shots$end_time)
+    expect_equal(b$shots$id, a$shots$id)
+    expect_equal(b$shots$aspect_ratio, a$shots$aspect_ratio, tolerance = 1e-3)
+    expect_equal(b$shots$brightness, a$shots$brightness, tolerance = 0.02)
+    expect_equal(nrow(b$frames), nrow(a$frames))
+    expect_equal(b$frames$brightness, a$frames$brightness, tolerance = 0.02)
+  }
+})
+
+test_that("shot detection looks at every frame unless told otherwise", {
+  skip_if_not_installed("av")
+  # Shots of 0.6 seconds, too short for 2 frames per second.
+  v <- cut_video(n_shots = 8, seconds_per_shot = 0.6, fps = 25)
+  shots <- quiet(video_extract_shots(v))
+  expect_equal(shots$start_time, (0:7) * 0.6)
+  expect_equal(shots$n_frames, rep(15L, 8))
+})
+
+test_that("evenly spaced frames number exactly n when the sound is longer", {
+  skip_if_not_installed("av")
+  skip_if_not(has_ffmpeg())
+  v <- with_sound(cut_video(n_shots = 2), sound_seconds = 30)
+  skip_if_not(file.exists(v))
+  for (n in c(1, 5, 20)) {
+    expect_equal(nrow(quiet(video_extract_frames_evenly(v, n))), n)
+  }
+})
+
+test_that("shots get their own image when the picture starts late", {
+  skip_if_not_installed("av")
+  skip_if_not(has_ffmpeg())
+  v <- with_sound(cut_video(), sound_seconds = 26, delay = 1.6)
+  skip_if_not(file.exists(v))
+  first <- quiet(video_extract_shots(v, fps = 5, position = "first"))
+  middle <- quiet(video_extract_shots(v, fps = 5, position = "middle"))
+  expect_equal(first$start_time, c(0, 7.6, 13.6, 19.6), tolerance = 0.03)
+  color <- function(x) as.matrix(as.data.frame(frame_extract_color_mean(x))[c("mean_r", "mean_g", "mean_b")])
+  expect_lt(max(abs(color(first) - color(middle))), 0.03)
+})
+
+test_that("aspect ratio follows the picture as shown, not the stored pixels", {
+  skip_if_not_installed("av")
+  skip_if_not(has_ffmpeg())
+  v <- cut_video(n_shots = 1, seconds_per_shot = 2)
+  wide <- remake(v, after = "-vf setsar=32/27 -c:v libx264")
+  skip_if_not(file.exists(wide))
+  ratio <- function(x) quiet(video_extract_frames_by_seconds(x))$aspect_ratio[1]
+  expect_equal(ratio(v), 64 / 48)
+  expect_equal(ratio(wide), 64 / 48 * 32 / 27)
+})
+
 test_that("everything works without the ffmpeg program", {
   skip_if_not_installed("av")
   v <- cut_video()

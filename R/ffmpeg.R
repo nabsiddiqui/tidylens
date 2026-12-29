@@ -1,6 +1,6 @@
 # Reading video. Uses the ffmpeg program when it is installed, because it
-# decodes on every core, can jump straight to a frame, and writes near-lossless
-# JPEGs. Without it, everything falls back to the av package.
+# can jump straight to a frame and writes near-lossless JPEGs. Without it,
+# the av package does the same work. Both give the same frames and times.
 
 ffmpeg_path <- function() {
   opt <- getOption("tidylens.ffmpeg", TRUE)
@@ -151,13 +151,35 @@ run_ffmpeg <- function(args) {
 }
 
 # A damaged file can still give usable frames, so only stop when there are none.
-report_ffmpeg <- function(video, message, any_frames) {
-  if (!any_frames) cli::cli_abort("ffmpeg could not read {.file {video}}: {message}")
-  cli::cli_warn("ffmpeg reported a problem reading {.file {video}}; frames may be missing. {message}")
+report_reading <- function(program, video, message, any_frames) {
+  if (!any_frames) cli::cli_abort("{program} could not read {.file {video}}: {message}")
+  cli::cli_warn("{program} reported a problem reading {.file {video}}; frames may be missing. {message}")
 }
 
 # -noautorotate matches av, so both routes give the same frames.
 ffmpeg_input <- function(video) c("-noautorotate", "-i", quote_arg(video))
+
+# Width of a pixel relative to its height. DVD and other anamorphic video has
+# pixels that are not square.
+pixel_aspect <- function(video) {
+  if (!nzchar(ffmpeg_path())) {
+    # av does not report it, but can make a picture that is this wide.
+    ruler <- tempfile(fileext = ".png")
+    on.exit(unlink(ruler))
+    av_run(video, ruler, "png", "trim=end_frame=1,scale=w=round(10000*sar):h=2:eval=frame")
+    img <- magick::image_read(ruler)
+    width <- magick::image_info(img)$width
+    magick::image_destroy(img)
+    return(width / 10000)
+  }
+  # Without an output file ffmpeg only describes the video, then stops.
+  out <- suppressWarnings(system2(ffmpeg_path(), c("-hide_banner", "-nostdin", "-i", quote_arg(video)),
+                                  stdout = TRUE, stderr = TRUE))
+  line <- grep("Stream #.*Video:", out, value = TRUE, useBytes = TRUE)[1]
+  found <- regmatches(line, regexec("SAR ([0-9]+):([0-9]+)", line, useBytes = TRUE))[[1]]
+  ratio <- as.numeric(found[2]) / as.numeric(found[3])
+  if (is.finite(ratio) && ratio > 0) ratio else 1
+}
 
 # Run `write(pattern)`, which writes numbered images into a scratch folder,
 # then move them to `<output_dir>/<prefix>_000001.<format>`, ...
@@ -204,32 +226,77 @@ pick_color_filter <- function(video, format) {
   candidates[length(candidates)]
 }
 
+# Run a filter on a video with av. Given a video as its input, av throws the
+# time stamps away and numbers the frames as if they were evenly spaced from 0.
+# So it gets a small blank picture instead, which is discarded, and ffmpeg's
+# "movie" filter opens the video with its time stamps intact.
+av_run <- function(video, output, codec, vfilter) {
+  blank <- tempfile(fileext = ".png")
+  on.exit(unlink(blank))
+  magick::image_write(magick::image_blank(16, 16, "black"), blank, format = "png")
+  # The path is read twice, as a filter option and as part of the filter chain.
+  path <- enc2utf8(normalizePath(video, winslash = "/"))
+  path <- gsub("([\\\\':])", "\\\\\\1", path)
+  path <- gsub("([\\\\'\\[\\],;])", "\\\\\\1", path, perl = TRUE)
+  # MPEG files start at an arbitrary time, not at 0.
+  start <- if (grepl("\\.(ts|m2ts|mts|mpg|mpeg|vob)$", video, ignore.case = TRUE)) {
+    "setpts=PTS-STARTPTS,"
+  }
+  chain <- paste0("[in]nullsink;movie=", path, ",", start, vfilter, "[out]")
+  utils::capture.output(suppressMessages(suppressWarnings(
+    av::av_encode_video(blank, output = output, framerate = 25, codec = codec,
+                        vfilter = chain, verbose = 8L)  # fatal messages only
+  )))
+  invisible(TRUE)
+}
+
+# Keep `fps` frames per second, counted from 0 seconds. Until the picture
+# starts, its first frame is repeated.
+fps_filter <- function(fps) {
+  sampled <- sprintf("fps=fps=%s:start_time=0", format(fps, digits = 15))
+  # The movie filter does not say how long the last frame lasts, so repeat it to
+  # mark the end.
+  if (nzchar(ffmpeg_path())) sampled else paste0("tpad=stop=1:stop_mode=clone,", sampled)
+}
+
 # Write images with av. An unsuitable color filter fails on the first frame.
 av_write_images <- function(video, pattern, format, vfilter) {
+  pattern <- gsub("%%", "%", pattern, fixed = TRUE)
   for (color in color_filters(format)) {
-    result <- tryCatch({
-      utils::capture.output(suppressMessages(suppressWarnings(
-        av::av_encode_video(video, output = gsub("%%", "%", pattern, fixed = TRUE),
-                            framerate = native_fps(video_get_info(video)),
-                            codec = image_codec(format),
-                            vfilter = paste(vfilter, color, sep = ","),
-                            verbose = 8L)  # fatal messages only
-      )))
-      return(invisible(TRUE))
-    }, error = identity)
+    result <- tryCatch(
+      av_run(video, pattern, image_codec(format), paste(vfilter, color, sep = ",")),
+      error = identity
+    )
+    if (isTRUE(result)) return(invisible(TRUE))
+    # Images were written before the error, so the film itself is damaged.
+    if (length(list.files(dirname(pattern))) > 0) break
   }
-  cli::cli_abort("av could not read {.file {video}}: {conditionMessage(result)}")
+  report_reading("av", video, conditionMessage(result), length(list.files(dirname(pattern))) > 0)
+}
+
+# Write the images of the frames `index` (1-based, increasing) of a video
+# sampled at `fps`, named after their index.
+av_grab_frames <- function(video, index, fps, pattern, format) {
+  wanted <- paste0("eq(n\\,", index - 1L, ")", collapse = "+")
+  av_write_images(video, pattern, format, paste0(fps_filter(fps), ",select='", wanted, "'"))
+  # av numbers them 1, 2, 3, ... Going backwards never overwrites one.
+  for (i in rev(seq_along(index))) {
+    if (file.exists(sprintf(pattern, i))) {
+      file.rename(sprintf(pattern, i), sprintf(pattern, index[i]))
+    }
+  }
+  all(file.exists(sprintf(pattern, index)))
 }
 
 # Decode the whole video once, keeping `fps` frames per second.
 write_frames <- function(video, output_dir, prefix, format, fps) {
-  vfilter <- sprintf("fps=fps=%s", format(fps, digits = 15))
+  vfilter <- fps_filter(fps)
   collect_images(output_dir, prefix, format, function(pattern) {
     if (nzchar(ffmpeg_path())) {
       vfilter <- paste(vfilter, pick_color_filter(video, format), sep = ",")
       ok <- run_ffmpeg(c(ffmpeg_input(video), "-map", "0:v:0", "-vf", quote_arg(vfilter),
                          "-q:v", "2", quote_arg(pattern)))
-      if (!ok) report_ffmpeg(video, attr(ok, "message"), file.exists(sprintf(pattern, 1L)))
+      if (!ok) report_reading("ffmpeg", video, attr(ok, "message"), file.exists(sprintf(pattern, 1L)))
     } else {
       av_write_images(video, pattern, format, vfilter)
     }
@@ -245,24 +312,37 @@ grab_frames <- function(video, index, fps, paths, look_back) {
   end <- floor((index - 0.5) / fps * 1e6) / 1e6
   color <- pick_color_filter(video, tools::file_ext(paths[1]))
   missing <- seq_along(index)
+  grab <- function(ix, window) {
+    from <- pmax(0, end[ix] - window)
+    inputs <- sprintf("-threads 4 -ss %.6f -t %.6f -noautorotate -i %s",
+                      from, end[ix] - from + 0.25, quote_arg(video))
+    # -t is imprecise and counts from the first frame found, which may lie
+    # past a gap, so it only stops the reading; `select` sets the exact end.
+    # Each frame in the window overwrites the last, leaving the final one.
+    vfilter <- sprintf("select=lt(t\\,%.6f),%s", end[ix], color)
+    outputs <- sprintf("-map %d:v:0 -vf %s -q:v 2 -update 1 %s",
+                       seq_along(ix) - 1L, quote_arg(vfilter), quote_arg(paths[ix]))
+    # A run that stops early leaves images from before the wanted moment.
+    if (!run_ffmpeg(c("-copyts", "-start_at_zero", inputs, outputs))) unlink(paths[ix])
+  }
   for (window in look_back) {
     # Batches of 8 with 4 threads each stay under 2 GB of memory on 4K film.
-    for (ix in split(missing, ceiling(seq_along(missing) / 8))) {
-      from <- pmax(0, end[ix] - window)
-      inputs <- sprintf("-threads 4 -ss %.6f -t %.6f -noautorotate -i %s",
-                        from, end[ix] - from + 0.25, quote_arg(video))
-      # -t is imprecise and counts from the first frame found, which may lie
-      # past a gap, so it only stops the reading; `select` sets the exact end.
-      # Each frame in the window overwrites the last, leaving the final one.
-      vfilter <- sprintf("select=lt(t\\,%.6f),%s", end[ix], color)
-      outputs <- sprintf("-map %d:v:0 -vf %s -q:v 2 -update 1 %s",
-                         seq_along(ix) - 1L, quote_arg(vfilter), quote_arg(paths[ix]))
-      run_ffmpeg(c("-copyts", "-start_at_zero", inputs, outputs))
-    }
+    for (ix in split(missing, ceiling(seq_along(missing) / 8))) grab(ix, window)
     missing <- missing[!file.exists(paths[missing])]
     if (length(missing) == 0) return(TRUE)
   }
-  FALSE
+  # One frame that cannot be found stops its whole batch, so try one by one.
+  for (i in missing) grab(i, max(look_back))
+  missing <- missing[!file.exists(paths[missing])]
+  if (length(missing) == 0) return(TRUE)
+  # Nothing all the way back to 0 seconds: the picture starts later than the
+  # sound. Use the first picture, as a full pass does.
+  if (any(end[missing] > max(look_back))) return(FALSE)
+  first <- missing[1]
+  run_ffmpeg(c(ffmpeg_input(video), "-map", "0:v:0", "-vf", quote_arg(color),
+               "-frames:v", "1", "-q:v", "2", "-update", "1", quote_arg(paths[first])))
+  for (i in missing[-1]) file.copy(paths[first], paths[i])
+  all(file.exists(paths[missing]))
 }
 
 # Encoder I-frames, decoding nothing else.
@@ -282,36 +362,57 @@ write_keyframes <- function(video, output_dir, prefix, format) {
   })
 }
 
-# Stream a video through ffmpeg as small RGB frames, without writing images.
-# `fn` receives raw bytes (r, g, b, r, g, b, ...) and the number of frames in
-# them, chunk by chunk.
+# Read a video as small RGB frames, without writing images. `fn` receives raw
+# bytes (r, g, b, r, g, b, ...) and the number of frames in them, chunk by chunk.
+# ffmpeg sends them through a pipe. av cannot, so it writes them to one temporary
+# file first: up to about 2 GB for each hour of film.
 stream_rgb <- function(video, width, height, fps, downsample, fn, chunk = 128L) {
   scale <- min(1, downsample / max(width, height))
   w <- max(1L, as.integer(round(width * scale)))
   h <- max(1L, as.integer(round(height * scale)))
   # Averaging every source pixel keeps grain and noise out of the scores.
-  vfilter <- sprintf("fps=fps=%s,scale=%d:%d:flags=area", format(fps, digits = 15), w, h)
-  # "fatal" hides the many messages a slightly damaged film would print.
-  cmd <- paste(c(quote_arg(ffmpeg_path()), "-nostdin", "-v", "fatal", ffmpeg_input(video),
-                 "-map", "0:v:0", "-vf", quote_arg(vfilter),
-                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"), collapse = " ")
-  con <- pipe(cmd, "rb")
+  vfilter <- sprintf("%s,scale=%d:%d:flags=area", fps_filter(fps), w, h)
+  header <- 0L
+  if (nzchar(ffmpeg_path())) {
+    program <- "ffmpeg"
+    # "fatal" hides the many messages a slightly damaged film would print.
+    cmd <- paste(c(quote_arg(ffmpeg_path()), "-nostdin", "-v", "fatal", ffmpeg_input(video),
+                   "-map", "0:v:0", "-vf", quote_arg(vfilter),
+                   "-f", "rawvideo", "-pix_fmt", "rgb24", "-"), collapse = " ")
+    con <- pipe(cmd, "rb")
+  } else {
+    program <- "av"
+    pixels <- tempfile(fileext = ".rgb")
+    on.exit(unlink(pixels), add = TRUE)
+    result <- tryCatch(av_run(video, pixels, "ppm", vfilter), error = identity)
+    if (!isTRUE(result)) {
+      report_reading("av", video, conditionMessage(result), isTRUE(file.size(pixels) > 0))
+    }
+    # Each frame is a PPM image: a short text header, then the pixels.
+    header <- nchar(sprintf("P6\n%d %d\n255\n", w, h))
+    con <- file(pixels, "rb")
+  }
   open <- TRUE
   on.exit(if (open) close(con), add = TRUE)
 
   frame_bytes <- 3L * w * h
   total <- 0L
   repeat {
-    bytes <- readBin(con, "raw", n = frame_bytes * chunk)
-    n <- length(bytes) %/% frame_bytes
+    bytes <- readBin(con, "raw", n = (header + frame_bytes) * chunk)
+    n <- length(bytes) %/% (header + frame_bytes)
     if (n == 0L) break
-    fn(bytes[seq_len(frame_bytes * n)], n)
+    bytes <- bytes[seq_len((header + frame_bytes) * n)]
+    if (header > 0L) {
+      dim(bytes) <- c(header + frame_bytes, n)
+      bytes <- as.vector(bytes[-seq_len(header), ])
+    }
+    fn(bytes, n)
     total <- total + n
   }
   open <- FALSE
   status <- close(con)
   if (total == 0L || (!is.null(status) && status != 0L)) {
-    report_ffmpeg(video, "", total > 0L)
+    report_reading(program, video, "", total > 0L)
   }
   invisible(total)
 }

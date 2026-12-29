@@ -62,15 +62,22 @@ Three methods are supported, selected via \code{method}:
 \item \code{"histogram"} (original): normalised RGB color histograms compared with
 a chi-squared distance; a cut is reported wherever the distance exceeds
 \code{threshold}. Reproduces the pre-1.x default bit-for-bit.
-\item \code{"content"}: HSV mean absolute pixel distance (the PySceneDetect
-ContentDetector score); cut where \code{score >= threshold}. Scores are on
-the 0-255 scale, so \code{threshold} here is independent of the histogram scale.
+\item \code{"content"}: HSV mean absolute pixel distance, adapted from the
+PySceneDetect ContentDetector score; cut where \code{score >= threshold}. Scores
+are on the 0-255 scale, so \code{threshold} here is independent of the histogram
+scale. Two things differ from PySceneDetect: hue is on the same 0-255 scale
+as saturation and value (there it is 0-179), and hue differences go the
+short way around the color circle. Scores are therefore close to
+PySceneDetect's but not equal.
 \item \code{"adaptive"} (default): same HSV score, but the threshold is not fixed.
 For each frame \code{t}, \verb{ratio = score_t / mean(score over +/- window frames, excluding t)}. A cut is reported when \code{ratio >= adaptive_threshold}
 \emph{and} \code{score_t >= min_content_val}. Self-calibrates to local pacing, so
 it suppresses false cuts from fast camera motion / lighting flicker that
 a single global threshold cannot.
 }
+
+All three look for abrupt cuts. A fade or dissolve changes the picture a little
+at a time, so the shots on either side of it are usually reported as one.
 
 \code{min_scene_len} (frames) suppresses cuts closer than this to the previous
 accepted cut — a flash/strobe guard. Set to 0 to disable.

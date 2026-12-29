@@ -58,8 +58,12 @@ compute_rule_of_thirds <- function(px) {
   nr <- px$nr; nc <- px$nc
   if (nr < 3 || nc < 3) return(list(rule_of_thirds = NA_real_))
   gm <- px$grad
-  third_rows <- round(c(nr / 3, 2 * nr / 3))
-  third_cols <- round(c(nc / 3, 2 * nc / 3))
+  # Pixel i spans i - 1 to i, so its middle is at i - 0.5. The second line
+  # mirrors the first.
+  third_rows <- round(nr / 3 + 0.5)
+  third_rows <- c(third_rows, nr + 1 - third_rows)
+  third_cols <- round(nc / 3 + 0.5)
+  third_cols <- c(third_cols, nc + 1 - third_cols)
   power_points <- list(
     c(third_rows[1], third_cols[1]),
     c(third_rows[1], third_cols[2]),
@@ -112,7 +116,7 @@ compute_center_bias <- function(px, center_ratio = 0.5) {
     (hist_mean(px$hist_gray) * n_total - mean(center) * n_center) /
       (n_total - n_center) / 255
   } else {
-    NaN
+    NA_real_
   }
 
   if (nr >= 3 && nc >= 3) {
@@ -122,9 +126,9 @@ compute_center_bias <- function(px, center_ratio = 0.5) {
     peripheral_salience <- if (n_total > n_center) {
       (sum(gm) - center_grad) / (n_total - n_center) / 255
     } else {
-      NaN
+      NA_real_
     }
-    center_bias <- if (peripheral_salience > 0) {
+    center_bias <- if (isTRUE(peripheral_salience > 0)) {
       center_salience / peripheral_salience
     } else {
       NA_real_
@@ -146,19 +150,23 @@ compute_center_bias <- function(px, center_ratio = 0.5) {
 
 #' Extract fluency metrics
 #'
-#' Compute processing fluency metrics based on imagefluency package methodology.
+#' Simple measures of how easy an image is to take in. The ideas come from
+#' processing-fluency research and the imagefluency package, but the formulas
+#' are tidylens's own, so the values cannot be compared with imagefluency's.
 #'
 #' @param tl_frames A tl_frames tibble.
 #' @param downsample Maximum side length for analysis. Default 200.
 #'
 #' @return The input tibble with added columns:
-#'   - `simplicity`: Image simplicity (lower entropy = simpler).
+#'   - `simplicity`: 1 - (entropy of the gray histogram) / 8. 1 = one flat tone.
 #'
-#'   - `symmetry_h`: Horizontal symmetry score.
+#'   - `symmetry_h`: Left-right symmetry: 1 - the mean gray difference between
+#'     the left half and the mirrored right half. 1 = perfect mirror image.
 #'
-#'   - `symmetry_v`: Vertical symmetry score.
+#'   - `symmetry_v`: The same for the top and bottom halves.
 #'
-#'   - `balance`: Visual balance score.
+#'   - `balance`: 1 - 4 x the variance of the four quadrants' mean brightness,
+#'     at least 0. 1 = equally bright quadrants.
 #'
 #' @family fluency
 #' @export
@@ -174,7 +182,9 @@ frame_extract_fluency_metrics <- function(tl_frames, downsample = 200) {
 #' @param downsample Maximum side length for analysis. Default 200.
 #'
 #' @return The input tibble with added column:
-#'   - `rule_of_thirds`: Score indicating adherence to rule of thirds (0-1).
+#'   - `rule_of_thirds`: Edge strength in the 5 x 5 pixels around the four
+#'     points where the third lines cross, relative to the whole image. 0.5 =
+#'     the same as the image average; 1 = at least twice the average.
 #'
 #' @family fluency
 #' @export
@@ -184,7 +194,9 @@ frame_extract_rule_of_thirds <- function(tl_frames, downsample = 200) {
 
 #' Extract visual complexity
 #'
-#' Compute visual complexity using multiple measures.
+#' The mean of three measures: gray-level entropy (divided by 8), the share of
+#' pixels on an edge (gradient above 0.1), and the standard deviation of
+#' brightness.
 #'
 #' @param tl_frames A tl_frames tibble.
 #' @param downsample Maximum side length for analysis. Default 200.
@@ -205,14 +217,17 @@ frame_extract_visual_complexity <- function(tl_frames, downsample = 200) {
 #' Center bias is common in film and photography compositions.
 #'
 #' @param tl_frames A tl_frames tibble.
-#' @param center_ratio Size of center region relative to image. Default 0.5 (central 50%).
+#' @param center_ratio Width and height of the center region relative to the
+#'   image. Default 0.5, which covers a quarter of the area.
 #' @param downsample Maximum side length for analysis. Default 200.
 #'
 #' @return The input tibble with added columns:
-#'   - `center_bias`: Ratio of center activity to peripheral activity (>1 = center-weighted).
+#'   - `center_bias`: Mean gradient in the center divided by the mean gradient
+#'     outside it (>1 = center-weighted). Can be extreme when the surroundings
+#'     are almost flat, for example in a nearly black frame.
 #'   - `center_brightness`: Mean brightness in center region.
 #'   - `peripheral_brightness`: Mean brightness in peripheral region.
-#'   - `center_salience`: Center gradient magnitude vs peripheral.
+#'   - `center_salience`: Mean gradient in the center region.
 #'
 #' @family fluency
 #' @export

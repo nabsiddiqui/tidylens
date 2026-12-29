@@ -18,7 +18,9 @@ The input tibble with added column:
 }
 }
 \description{
-Compute visual complexity using multiple measures.
+The mean of three measures: gray-level entropy (divided by 8), the share of
+pixels on an edge (gradient above 0.1), and the standard deviation of
+brightness.
 }
 \seealso{
 Other fluency: 
